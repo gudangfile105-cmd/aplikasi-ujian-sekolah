@@ -74,8 +74,12 @@ dulu. Cara mendapatkan kunci gratis:
 4. Kunci tidak ikut terbawa pada ekspor/impor JSON (demi keamanan) — atur
    ulang di tempat baru bila perlu.
 
-Model yang dipakai adalah `gemini-2.0-flash` — namanya hanya satu konstanta
-(`GEMINI_MODEL`) di `src/lib/ai-generate.ts`, mudah diganti bila perlu.
+Model bawaan yang dipakai adalah `gemini-3.8-flash` (konstanta
+`GEMINI_MODEL` di `src/lib/ai-generate.ts`). Bila Google mempensiunkan
+model itu, admin bisa mengganti namanya tanpa deploy ulang: login sebagai
+admin → menu **Data Sekolah & Pengguna** → bagian Pengaturan AI → isi
+**Model Gemini** (misalnya `gemini-3.5-flash-lite`) → Simpan. Variabel
+environment `GEMINI_MODEL` di Vercel lebih diutamakan bila ada.
 Panggilan ke Gemini berjalan di server (kunci tidak pernah sampai ke
 browser), dibatasi 40 soal per generate, dan gagal dengan pesan yang bisa
 dibaca bila kunci salah, kuota habis, atau waktu habis.

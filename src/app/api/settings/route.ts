@@ -43,6 +43,25 @@ export async function PUT(req: Request) {
       );
     }
   }
+  // Nama model Gemini — hanya admin yang boleh mengaturnya.
+  // Nilai kosong = hapus pengaturan, kembali ke model bawaan.
+  if (typeof body.gemini_model === "string") {
+    const v = body.gemini_model.trim();
+    if (!v) {
+      await query(`DELETE FROM settings WHERE key = 'gemini_model'`);
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(v)) {
+      return NextResponse.json(
+        { error: "Nama model tidak valid. Contoh: gemini-3.8-flash." },
+        { status: 400 }
+      );
+    } else {
+      await query(
+        `INSERT INTO settings (key, value) VALUES ('gemini_model', $1)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [v]
+      );
+    }
+  }
   // Kunci API Gemini — hanya admin yang boleh mengaturnya. Nilai kosong = hapus.
   if (typeof body.gemini_api_key === "string") {
     const v = body.gemini_api_key.trim();

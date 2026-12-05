@@ -29,6 +29,7 @@ export default function SekolahPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [aiKey, setAiKey] = useState("");
   const [aiKeyConfigured, setAiKeyConfigured] = useState(false);
+  const [aiModel, setAiModel] = useState("");
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [teachers, setTeachers] = useState<TeacherAssign[]>([]);
   const [allClasses, setAllClasses] = useState<string[]>([]);
@@ -71,6 +72,7 @@ export default function SekolahPage() {
         school_year: s.settings.school_year ?? "",
       });
       setAiKeyConfigured(s.settings.gemini_api_key_configured === "true");
+      setAiModel(s.settings.gemini_model ?? "");
       setAiKey("");
       const u = await api<{ users: StaffUser[] }>("/api/users");
       setUsers(u.users);
@@ -147,17 +149,18 @@ export default function SekolahPage() {
     try {
       await api("/api/settings", {
         method: "PUT",
-        body: JSON.stringify({ gemini_api_key: aiKey }),
+        body: JSON.stringify({ gemini_api_key: aiKey, gemini_model: aiModel }),
       });
       setMsg(
-        aiKey.trim()
-          ? "Kunci API Gemini disimpan. Guru kini bisa memakai Buat Soal dengan AI."
-          : "Kunci API Gemini dihapus. Fitur Buat Soal dengan AI tidak aktif."
+        "Pengaturan AI disimpan." +
+          (aiKey.trim()
+            ? " Guru kini bisa memakai Buat Soal dengan AI."
+            : " Kunci API kosong — fitur Buat Soal dengan AI tidak aktif.")
       );
       setAiKeyConfigured(aiKey.trim().length > 0);
       setAiKey("");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menyimpan kunci API.");
+      setErr(e instanceof Error ? e.message : "Gagal menyimpan pengaturan AI.");
     } finally {
       setBusy(false);
     }
@@ -374,6 +377,24 @@ export default function SekolahPage() {
           </p>
           <form onSubmit={saveAiKey}>
             <div className="form-row">
+              <label>Model Gemini</label>
+              <input
+                type="text"
+                className="input"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder="gemini-3.8-flash (bawaan)"
+                autoComplete="off"
+              />
+            </div>
+            <p className="hint">
+              Model yang dipakai untuk membuat soal. Bila Google mempensiunkan
+              sebuah model, ganti namanya di sini — tidak perlu deploy ulang.
+              Kosongkan untuk kembali ke model bawaan (
+              <code>gemini-3.8-flash</code>). Model lain yang berlaku saat ini
+              misalnya <code>gemini-3.5-flash-lite</code>.
+            </p>
+            <div className="form-row">
               <label>Kunci API Gemini</label>
               <input
                 type="password"
@@ -400,7 +421,7 @@ export default function SekolahPage() {
               (masuk dengan akun Google → Create API key).
             </p>
             <button className="btn btn-primary" type="submit" disabled={busy}>
-              Simpan Kunci API
+              Simpan Pengaturan AI
             </button>
           </form>
         </div>

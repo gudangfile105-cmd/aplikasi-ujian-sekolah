@@ -18,10 +18,38 @@ import {
 export { MAX_GENERATE_TOTAL, MAX_GENERATE_PER_TYPE, isDifficulty, DIFFICULTIES };
 export type { Difficulty };
 
-/** Model Gemini yang dipakai. Ganti satu konstanta ini bila ingin model lain. */
-export const GEMINI_MODEL = "gemini-2.0-flash";
+/**
+ * Model Gemini bawaan. Model lama (gemini-2.0-flash) sudah dipensiunkan
+ * Google sehingga API mengembalikan 404 — karena itu nama model tidak
+ * lagi dikunci di kode: admin bisa mengubahnya dari menu Data Sekolah &
+ * Pengguna (Pengaturan AI) tanpa deploy ulang, atau lewat env GEMINI_MODEL.
+ */
+export const GEMINI_MODEL = "gemini-3.8-flash";
 
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+export function geminiUrlFor(model: string): string {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+/**
+ * Cari nama model Gemini yang dipakai. Urutan: env GEMINI_MODEL dulu,
+ * lalu pengaturan admin (settings.gemini_model), lalu bawaan di atas.
+ */
+export async function resolveGeminiModel(
+  queryFn: QueryFn = query
+): Promise<string> {
+  const envModel = (process.env.GEMINI_MODEL ?? "").trim();
+  if (envModel) return envModel;
+  try {
+    const r = await queryFn<{ value: string }>(
+      `SELECT value FROM settings WHERE key = 'gemini_model'`
+    );
+    const v = (r.rows[0]?.value ?? "").trim();
+    if (v) return v;
+  } catch {
+    // Tabel settings belum ada / DB belum siap — pakai bawaan.
+  }
+  return GEMINI_MODEL;
+}
 
 /** Batas waktu panggilan Gemini (serverless-friendly). */
 const GEMINI_TIMEOUT_MS = 55_000;
@@ -291,15 +319,17 @@ export function geminiHttpError(status: number, bodyText: string): Error {
  */
 export async function generateDraftQuestions(
   input: GenerateInput,
-  opts: { apiKey: string; fetchFn?: typeof fetch }
+  opts: { apiKey: string; fetchFn?: typeof fetch; model?: string; queryFn?: QueryFn }
 ): Promise<GenerateResult> {
   const fetchFn = opts.fetchFn ?? fetch;
+  const model = opts.model ?? (await resolveGeminiModel(opts.queryFn));
+  const url = geminiUrlFor(model);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetchFn(
-      `${GEMINI_URL}?key=${encodeURIComponent(opts.apiKey)}`,
+      `${url}?key=${encodeURIComponent(opts.apiKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
