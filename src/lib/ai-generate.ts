@@ -5,6 +5,7 @@
 import { query } from "./db";
 import {
   validateDraft,
+  typeLabel,
   MAX_GENERATE_TOTAL,
   MAX_GENERATE_PER_TYPE,
   DIFFICULTIES,
@@ -80,6 +81,8 @@ export interface GenerateResult {
   rejected: number;
   /** Pesan penolakan (maks. beberapa pertama) untuk ditampilkan ke guru. */
   rejectedErrors: string[];
+  /** Catatan untuk jenis soal yang panggilannya gagal (sebagian berhasil). */
+  warnings: string[];
 }
 
 export type QueryFn = <T = Record<string, unknown>>(
@@ -273,7 +276,12 @@ export function parseGeminiResponse(data: unknown): GenerateResult {
       `Semua ${rawList.length} draf dari AI tidak valid (${rejectedErrors[0] ?? "format tidak sesuai"}). Coba generate ulang.`
     );
   }
-  return { drafts, rejected: rejectedErrors.length, rejectedErrors: rejectedErrors.slice(0, 3) };
+  return {
+    drafts,
+    rejected: rejectedErrors.length,
+    rejectedErrors: rejectedErrors.slice(0, 3),
+    warnings: [],
+  };
 }
 
 /** Terjemahkan kegagalan HTTP Gemini menjadi pesan berbahasa Indonesia. */
@@ -313,37 +321,39 @@ export function geminiHttpError(status: number, bodyText: string): Error {
   );
 }
 
-/**
- * Panggil Gemini dan kembalikan draf soal tervalidasi.
- * fetchFn dapat diganti (untuk pengujian) — default fetch global.
- */
-export async function generateDraftQuestions(
+/** Satu panggilan ke Gemini untuk satu jenis soal. */
+async function callGeminiOnce(
   input: GenerateInput,
-  opts: { apiKey: string; fetchFn?: typeof fetch; model?: string; queryFn?: QueryFn }
+  opts: { apiKey: string; model: string; fetchFn: typeof fetch }
 ): Promise<GenerateResult> {
-  const fetchFn = opts.fetchFn ?? fetch;
-  const model = opts.model ?? (await resolveGeminiModel(opts.queryFn));
+  const { fetchFn, model } = opts;
   const url = geminiUrlFor(model);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetchFn(
-      `${url}?key=${encodeURIComponent(opts.apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: buildAiPrompt(input) }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.7,
-            maxOutputTokens: 4096,
-          },
-        }),
-        signal: controller.signal,
-      }
-    );
+    res = await fetchFn(`${url}?key=${encodeURIComponent(opts.apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: buildAiPrompt(input) }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          maxOutputTokens: 4096,
+          // Gemini 3.x tidak lagi memakai temperature/top_p/top_k (diabaikan
+          // atau ditolak, dan temperature rendah bisa membuat jawaban
+          // berputar). Satu-satunya pengatur adalah thinkingLevel.
+          // "low" = penalaran seminimal mungkin, tercepat & termurah —
+          // cukup untuk soal yang polanya sudah ketat dan divalidasi.
+          // Model lite tidak dikirimi thinkingConfig (penalarannya
+          // memang sudah minimal).
+          ...(model.toLowerCase().includes("lite")
+            ? {}
+            : { thinkingConfig: { thinkingLevel: "low" } }),
+        },
+      }),
+      signal: controller.signal,
+    });
   } catch (e) {
     if ((e as Error)?.name === "AbortError") {
       throw new Error(
@@ -362,4 +372,79 @@ export async function generateDraftQuestions(
   }
   const data: unknown = await res.json().catch(() => null);
   return parseGeminiResponse(data);
+}
+
+const TYPE_ORDER: QuestionType[] = [
+  "pilihan_ganda",
+  "pilihan_ganda_kompleks",
+  "benar_salah",
+  "isian",
+  "uraian",
+];
+
+function singleTypeCounts(type: QuestionType, n: number): GenerateCounts {
+  const counts: GenerateCounts = {
+    pilihan_ganda: 0,
+    pilihan_ganda_kompleks: 0,
+    benar_salah: 0,
+    isian: 0,
+    uraian: 0,
+  };
+  counts[type] = n;
+  return counts;
+}
+
+/**
+ * Panggil Gemini dan kembalikan draf soal tervalidasi.
+ * Tiap jenis soal dipanggil terpisah dan serentak: satu panggilan besar
+ * untuk 40 soal membuat model berpikir lama sampai melewati batas 60 detik
+ * serverless; lima panggilan kecil yang berjalan bersamaan selesai dalam
+ * waktu satu panggilan kecil. Bila satu jenis gagal, jenis lain yang
+ * berhasil tetap dikembalikan beserta catatannya.
+ * fetchFn dapat diganti (untuk pengujian) — default fetch global.
+ */
+export async function generateDraftQuestions(
+  input: GenerateInput,
+  opts: { apiKey: string; fetchFn?: typeof fetch; model?: string; queryFn?: QueryFn }
+): Promise<GenerateResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const model = opts.model ?? (await resolveGeminiModel(opts.queryFn));
+  const jobs = TYPE_ORDER.filter((t) => input.counts[t] > 0).map((type) => ({
+    type,
+    promise: callGeminiOnce(
+      { ...input, counts: singleTypeCounts(type, input.counts[type]) },
+      { apiKey: opts.apiKey, model, fetchFn }
+    ),
+  }));
+  if (jobs.length === 0) {
+    throw new Error("Pilih minimal 1 soal untuk dibuat.");
+  }
+  const settled = await Promise.allSettled(jobs.map((j) => j.promise));
+  const drafts: DraftQuestion[] = [];
+  let rejected = 0;
+  const rejectedErrors: string[] = [];
+  const warnings: string[] = [];
+  const failures: Error[] = [];
+  settled.forEach((s, i) => {
+    const type = jobs[i].type;
+    if (s.status === "fulfilled") {
+      drafts.push(...s.value.drafts);
+      rejected += s.value.rejected;
+      rejectedErrors.push(...s.value.rejectedErrors);
+    } else {
+      const err =
+        s.reason instanceof Error ? s.reason : new Error("Gagal membuat soal.");
+      failures.push(err);
+      warnings.push(`${typeLabel(type)}: ${err.message}`);
+    }
+  });
+  if (drafts.length === 0 && failures.length > 0) {
+    throw failures[0];
+  }
+  return {
+    drafts,
+    rejected,
+    rejectedErrors: rejectedErrors.slice(0, 3),
+    warnings,
+  };
 }

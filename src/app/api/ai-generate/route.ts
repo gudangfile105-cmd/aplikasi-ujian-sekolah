@@ -142,6 +142,7 @@ export async function POST(req: Request) {
       drafts: result.drafts,
       rejected: result.rejected,
       rejectedErrors: result.rejectedErrors,
+      warnings: result.warnings,
     });
   } catch (e) {
     const msg =

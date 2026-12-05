@@ -82,7 +82,13 @@ admin → menu **Data Sekolah & Pengguna** → bagian Pengaturan AI → isi
 environment `GEMINI_MODEL` di Vercel lebih diutamakan bila ada.
 Panggilan ke Gemini berjalan di server (kunci tidak pernah sampai ke
 browser), dibatasi 40 soal per generate, dan gagal dengan pesan yang bisa
-dibaca bila kunci salah, kuota habis, atau waktu habis.
+dibaca bila kunci salah, kuota habis, atau waktu habis. Tiap jenis soal
+diminta dalam panggilan terpisah yang berjalan serentak (paralel), supaya
+40 soal tidak menjadi satu panggilan besar yang kehabisan batas 60 detik
+serverless; bila satu jenis gagal, jenis lain yang berhasil tetap
+dikembalikan beserta catatannya. Untuk Gemini 3.x, `temperature` tidak
+dipakai lagi (diabaikan/ditolak) dan diganti `thinkingLevel: "low"` agar
+model berpikir seminimal mungkin — tercepat untuk soal berpola ketat.
 
 ## Menjalankan lokal
 

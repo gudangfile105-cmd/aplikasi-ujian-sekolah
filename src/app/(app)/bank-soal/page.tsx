@@ -714,6 +714,7 @@ function AiGeneratorPanel({
   const total = COUNT_FIELDS.reduce((s, f) => s + (counts[f.key] || 0), 0);
   const [drafts, setDrafts] = useState<DraftQuestion[] | null>(null);
   const [rejected, setRejected] = useState(0);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState<string>("new");
   const [newTitle, setNewTitle] = useState("");
@@ -746,6 +747,7 @@ function AiGeneratorPanel({
         drafts: DraftQuestion[];
         rejected: number;
         rejectedErrors: string[];
+        warnings?: string[];
       }>("/api/ai-generate", {
         method: "POST",
         body: JSON.stringify({
@@ -758,6 +760,7 @@ function AiGeneratorPanel({
       });
       setDrafts(d.drafts);
       setRejected(d.rejected);
+      setWarnings(d.warnings ?? []);
       if (d.drafts.length === 0) {
         setErr("AI tidak menghasilkan soal yang valid kali ini. Coba lagi atau perjelas materinya.");
       }
@@ -924,6 +927,17 @@ function AiGeneratorPanel({
           {rejected > 0 && (
             <p className="hint">
               {rejected} draf dari AI ditolak karena tidak valid dan tidak ditampilkan.
+            </p>
+          )}
+          {warnings.length > 0 && (
+            <p className="hint">
+              Sebagian soal belum berhasil dibuat — coba lagi untuk jenis itu:
+              {warnings.map((w, i) => (
+                <span key={i}>
+                  <br />
+                  {w}
+                </span>
+              ))}
             </p>
           )}
           {drafts.map((d, di) => (
