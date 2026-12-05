@@ -147,20 +147,51 @@ export default function SekolahPage() {
     setMsg("");
     setBusy(true);
     try {
+      // Kunci hanya dikirim bila diisi — menyimpan model saja tidak boleh
+      // menghapus kunci yang sudah ada.
+      const body: Record<string, string> = { gemini_model: aiModel };
+      if (aiKey.trim()) body.gemini_api_key = aiKey;
       await api("/api/settings", {
         method: "PUT",
-        body: JSON.stringify({ gemini_api_key: aiKey, gemini_model: aiModel }),
+        body: JSON.stringify(body),
       });
       setMsg(
         "Pengaturan AI disimpan." +
           (aiKey.trim()
-            ? " Guru kini bisa memakai Buat Soal dengan AI."
-            : " Kunci API kosong — fitur Buat Soal dengan AI tidak aktif.")
+            ? " Kunci API baru disimpan. Guru kini bisa memakai Buat Soal dengan AI."
+            : aiKeyConfigured
+              ? " Kunci API lama tetap dipakai."
+              : "")
       );
-      setAiKeyConfigured(aiKey.trim().length > 0);
+      setAiKeyConfigured((prev) => prev || aiKey.trim().length > 0);
       setAiKey("");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal menyimpan pengaturan AI.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAiKey() {
+    if (
+      !window.confirm(
+        "Hapus kunci API Gemini? Fitur Buat Soal dengan AI akan nonaktif sampai kunci baru diisi."
+      )
+    )
+      return;
+    setErr("");
+    setMsg("");
+    setBusy(true);
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ gemini_api_key: "" }),
+      });
+      setAiKeyConfigured(false);
+      setAiKey("");
+      setMsg("Kunci API Gemini dihapus. Fitur Buat Soal dengan AI tidak aktif.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menghapus kunci API.");
     } finally {
       setBusy(false);
     }
@@ -403,7 +434,7 @@ export default function SekolahPage() {
                 onChange={(e) => setAiKey(e.target.value)}
                 placeholder={
                   aiKeyConfigured
-                    ? "Isi kunci baru untuk mengganti, atau kosongkan lalu simpan untuk menghapus"
+                    ? "Isi kunci baru untuk mengganti (kosongkan bila tidak mengubah kunci)"
                     : "Tempel kunci API Gemini di sini"
                 }
                 autoComplete="off"
@@ -420,9 +451,21 @@ export default function SekolahPage() {
               </a>{" "}
               (masuk dengan akun Google → Create API key).
             </p>
-            <button className="btn btn-primary" type="submit" disabled={busy}>
-              Simpan Pengaturan AI
-            </button>
+            <div className="btn-row">
+              <button className="btn btn-primary" type="submit" disabled={busy}>
+                Simpan Pengaturan AI
+              </button>
+              {aiKeyConfigured && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={deleteAiKey}
+                  disabled={busy}
+                >
+                  Hapus Kunci
+                </button>
+              )}
+            </div>
           </form>
         </div>
       )}
