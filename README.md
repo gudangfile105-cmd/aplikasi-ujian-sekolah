@@ -1,0 +1,236 @@
+# Aplikasi Ujian Sekolah (CBT)
+
+Aplikasi ujian sekolah berbasis web — **SMA Negeri 1 Ile Mandiri** — siap
+di-deploy ke Vercel. Dibangun dengan **Next.js (App Router) + TypeScript +
+PostgreSQL**. Semua data tersimpan di Postgres lewat `DATABASE_URL`; tidak ada
+penyimpanan file lokal dan tidak ada kode khusus Muse.
+
+## Fitur
+
+- **Login**: admin dan guru dengan username/kata sandi; **siswa dengan
+  nama + kelas** (otomatis tercatat di daftar siswa kelas itu, tanpa
+  NIS/kata sandi). Layar masuk **tidak menampilkan** contoh kredensial
+  apa pun.
+- **Admin**: Beranda & Ringkasan; Data Sekolah & Pengguna; Data Siswa & Kartu
+  Ujian; Bank Soal & Multimedia; Jadwal, Sesi & Token; Live Monitoring &
+  Anti-Kecurangan; Penilaian, Analisis & Leger; Sinkronisasi Offline JSON.
+- **Guru**: hanya melihat siswa, monitoring, hasil/leger, dan hitungan
+  dashboard dari **kelas yang diampu**. Siswa hanya melihat ujian kelasnya
+  sendiri. Admin melihat semua kelas.
+- **Penugasan kelas guru**: admin mencentang kelas per akun guru (di form
+  Tambah Petugas maupun di bagian Penugasan Kelas Guru). Di form Tambah
+  Petugas, saat peran = Guru, muncul bagian **Kelas yang Diampu** (centang
+  kelas yang ada + input kelas baru); tombol Simpan nonaktif sampai minimal
+  satu kelas dipilih.
+- **Satukan / Ganti Nama Kelas** (admin saja): mengganti satu nama rombel ke
+  nama lain di data siswa, penugasan guru, dan jadwal sekaligus, dengan
+  konfirmasi yang menampilkan jumlah siswa dan penugasan yang terdampak.
+- **Bank soal per pemilik**: paket yang dibuat guru hanya terlihat oleh guru
+  itu dan admin — tersembunyi dari daftar Bank Soal, pemilih paket di Jadwal,
+  Analisis Butir Soal, dan hitungan dashboard guru lain; server menolak guru
+  lain yang mencoba membaca, mengubah, atau menghapusnya. Paket buatan admin
+  adalah **Paket bersama**: terlihat semua guru dan bisa dipakai untuk jadwal,
+  tetapi hanya admin yang dapat mengubahnya. Label pemilik: “Paket saya” /
+  “Paket bersama • Admin” / “Milik \<nama guru\>”. Kepemilikan ikut terbawa
+  pada ekspor/impor JSON.
+- **Siswa**: masuk dengan nama + kelas (data otomatis tercatat; bila nama
+  dan kelas sudah terdaftar, langsung masuk ke data yang sama), masuk ujian
+  dengan token, timer hitung mundur, jawaban tersimpan otomatis, navigasi
+  soal + tandai ragu-ragu, deteksi pindah tab (tercatat sebagai pelanggaran
+  untuk pengawas), nilai langsung tampil setelah mengirim jawaban.
+- **Buat Soal dengan AI (Gemini)**: di Bank Soal, guru (untuk kelas yang
+  diampunya) dan admin bisa membuat soal dari mata pelajaran + materi yang
+  ditulis, dengan jumlah yang bisa diatur untuk 5 jenis soal — pilihan ganda,
+  pilihan ganda kompleks, benar/salah, isian, dan uraian (maks. 40 soal per
+  sekali generate) dan tingkat kesulitan yang bisa dipilih (mudah/sedang/sulit).
+  Draf soal ditinjau dan diedit dulu, lalu disimpan ke paket
+  milik guru itu atau paket baru. Soal uraian dinilai manual oleh guru.
+  Pemutar ujian mendukung kelima jenis soal (kompleks = centang semua yang
+  benar, isian = jawaban teks, uraian = jawaban panjang).
+- **Monitoring**: status pengerjaan (auto-refresh 10 detik), log pelanggaran,
+  kunci akun / buka semua kunci, selesaikan paksa.
+- **Penilaian**: nilai otomatis dari bobot soal, analisis butir soal
+  per paket, unduh leger CSV.
+- **Sinkronisasi**: ekspor/impor seluruh data sebagai JSON (untuk cadangan
+  dan pemakaian offline).
+
+## Buat Soal dengan AI — kunci API Gemini (gratis)
+
+Fitur **Buat Soal dengan AI** memakai Google Gemini. Tanpa kunci API, tombol
+generate nonaktif dan aplikasi menampilkan pemberitahuan untuk mengisi kunci
+dulu. Cara mendapatkan kunci gratis:
+
+1. Buka https://aistudio.google.com/apikey dan masuk dengan akun Google.
+2. Klik **Create API key** (pilih project bila diminta), lalu salin kuncinya.
+3. Isi kunci dengan salah satu cara berikut (cara pertama lebih diutamakan
+   bila sudah diatur):
+   - **Di Vercel**: Project → Settings → Environment Variables → tambahkan
+     `GEMINI_API_KEY` = kunci Anda, lalu **Redeploy**.
+   - **Di aplikasi**: login sebagai admin → menu **Data Sekolah &
+     Pengguna** → bagian **Kunci API Gemini (Buat Soal dengan AI)** → tempel
+     kunci → Simpan. Guru hanya melihat status "Sudah diatur" — isi kunci
+     tidak pernah ditampilkan kepada mereka.
+   - **Lokal**: tambahkan `GEMINI_API_KEY=...` di `.env.local`.
+4. Kunci tidak ikut terbawa pada ekspor/impor JSON (demi keamanan) — atur
+   ulang di tempat baru bila perlu.
+
+Model yang dipakai adalah `gemini-2.0-flash` — namanya hanya satu konstanta
+(`GEMINI_MODEL`) di `src/lib/ai-generate.ts`, mudah diganti bila perlu.
+Panggilan ke Gemini berjalan di server (kunci tidak pernah sampai ke
+browser), dibatasi 40 soal per generate, dan gagal dengan pesan yang bisa
+dibaca bila kunci salah, kuota habis, atau waktu habis.
+
+## Menjalankan lokal
+
+```bash
+npm install
+cp .env.example .env.local   # isi DATABASE_URL
+npm run db:setup             # membuat skema + data contoh
+npm run dev                  # http://localhost:3000
+```
+
+## Deploy: GitHub → Vercel
+
+### 1. Siapkan database Postgres
+
+Butuh satu database Postgres yang bisa diakses dari internet. Pilihan gratis:
+
+- **Neon** (https://neon.tech) — buat project, salin connection string.
+- **Supabase** (https://supabase.com) — buat project, ambil connection string
+  di Settings → Database (gunakan port 6543 / Transaction pooler bila ada).
+- **Vercel Postgres** — dari dashboard Vercel: Storage → Create Database →
+  Postgres, lalu hubungkan ke project.
+
+Salin connection string-nya — inilah `DATABASE_URL`.
+
+### 2. Push ke GitHub
+
+```bash
+git init
+git add .
+git commit -m "Aplikasi Ujian Sekolah"
+git branch -M main
+git remote add origin https://github.com/<username>/aplikasi-ujian-sekolah.git
+git push -u origin main
+```
+
+### 3. Import di Vercel
+
+1. Buka https://vercel.com/new, pilih **Import** repo di atas.
+2. Framework Preset: **Next.js** (terdeteksi otomatis).
+3. Di **Environment Variables**, tambahkan:
+   - `DATABASE_URL` = connection string Postgres dari langkah 1.
+4. Klik **Deploy**.
+
+### 4. Migrasi + data awal (sekali saja)
+
+Di komputer Anda (bukan di Vercel), dengan `DATABASE_URL` yang sama:
+
+```bash
+cp .env.example .env.local   # isi DATABASE_URL yang sama seperti di Vercel
+npm install
+npm run db:setup
+```
+
+Perintah ini membuat semua tabel dan mengisi data contoh. Aman dijalankan
+ulang (idempotent).
+
+### 5. Ganti kata sandi contoh — WAJIB sebelum dipakai sungguhan
+
+Data awal memakai kata sandi contoh yang mudah ditebak:
+
+| Akun | Username | Kata sandi awal | Peran |
+| --- | --- | --- | --- |
+| Admin | `admin` | `admin123` | Admin |
+| Guru | `guru` | `guru123` | Guru (mengampu X-A) |
+
+Siswa tidak memakai username/kata sandi: mereka masuk dengan **nama +
+kelas** di tab Siswa halaman login, dan datanya otomatis tercatat (siswa
+contoh: Antonius Boli dan Bernadetha Ina di X-A, Christianus Kelen dan
+Dominika Soge di X-B).
+
+Ganti dari terminal (dengan `DATABASE_URL` yang sama):
+
+```bash
+npm run change-password -- admin KataSandiBaruYangKuat
+npm run change-password -- guru KataSandiBaruYangKuat
+```
+
+Data contoh lainnya (4 siswa, 1 paket Matematika berisi 5 soal, 1 jadwal
+token `MTK-2026`) bisa diedit atau dihapus dari dalam aplikasi.
+
+## Variabel environment
+
+| Variabel | Wajib | Keterangan |
+| --- | --- | --- |
+| `DATABASE_URL` | Ya | Connection string Postgres (Neon / Supabase / Vercel Postgres / lokal). |
+| `PGSSL` | Tidak | Set `false` hanya untuk Postgres lokal tanpa SSL. Default: SSL aktif. |
+| `GEMINI_API_KEY` | Tidak | Kunci API Google Gemini untuk fitur Buat Soal dengan AI. Bila kosong, dipakai kunci dari pengaturan aplikasi (admin). Tanpa keduanya, generate soal nonaktif. |
+
+## Perintah
+
+| Perintah | Keterangan |
+| --- | --- |
+| `npm run dev` | Jalankan lokal (development). |
+| `npm run build` | Build produksi (yang dijalankan Vercel). |
+| `npm run start` | Jalankan hasil build. |
+| `npm run db:setup` | Buat skema + isi data contoh (idempotent). |
+| `npm run change-password -- <username> <sandi-baru>` | Ganti kata sandi satu akun. |
+
+## Struktur proyek
+
+```
+db/schema.sql            Skema Postgres (semua tabel + index)
+scripts/seed.mjs         Setup skema + data contoh
+scripts/change-password.mjs
+src/app/                 Halaman (login, dashboard, sekolah, siswa,
+                         bank-soal, jadwal, monitoring, penilaian,
+                         sinkronisasi, ujian) + API routes di src/app/api/
+src/lib/db.ts            Pool Postgres (DATABASE_URL)
+src/lib/ai-generate.ts   Panggilan Google Gemini (server-side) + parsing draf
+src/lib/question-types.ts  Jenis soal, validasi draf, dan penilaian per jenis
+src/lib/auth.ts          Sesi login (cookie httpOnly) + bcrypt
+src/lib/scope.ts         Aturan cakupan kelas & kepemilikan paket soal
+src/lib/score.ts         Penilaian otomatis dari bobot soal
+src/components/AppShell.tsx  Sidebar + menu per peran
+middleware.ts            Pengalihan ke /login bila belum masuk
+```
+
+## Catatan
+
+- Tabel monitoring lebar: di layar kecil, tabel bisa digeser menyamping di
+  dalam kartunya; halaman lain satu kolom.
+- Token jadwal bisa dibuat otomatis atau ditulis sendiri; token bisa dibuat
+  ulang kapan saja dari menu Jadwal.
+- Aplikasi ini tidak memakai penyimpanan file apa pun — semua state ada di
+  Postgres, sehingga aman dijalankan sebagai serverless di Vercel.
+
+## Lintas perangkat & jaringan
+
+Aplikasi ini dirancang supaya guru dan siswa di perangkat dan jaringan yang
+berbeda mendapat perilaku yang sama persis:
+
+- **Semua state bersama ada di Postgres** — sesi login, jawaban ujian,
+  progres, pelanggaran, dan token. Tidak ada state di memori server,
+  localStorage, atau sessionStorage. Satu siswa yang pindah perangkat
+  melanjutkan attempt yang sama; dua siswa tidak pernah saling melihat
+  jawaban atau nilai.
+- **Sesi login** disimpan di tabel `sessions` (bukan di cookie saja) dengan
+  cookie `httpOnly`, `SameSite=Lax`, dan `Secure` di production. Setiap
+  perangkat punya cookie sendiri dan login sendiri; mengunci satu akun
+  tidak memengaruhi akun lain.
+- **Waktu sekolah = WIB (Asia/Jakarta).** Jadwal yang dibuat guru dengan
+  jam lokal (mis. 08:00) disimpan sebagai 08:00 WIB apa pun zona waktu
+  server (Vercel = UTC) maupun perangkat. Semua tampilan waktu juga memakai
+  zona WIB, jadi guru di satu kota dan siswa di kota lain melihat jam yang
+  sama. Batas waktu ujian dihitung di server dari `started_at` + durasi,
+  bukan dari jam perangkat siswa (jam perangkat boleh meleset).
+- **Mulai ujian bersamaan** (dua ketukan/dua tab) hanya membuat satu
+  attempt per siswa per jadwal.
+- **Soal guru sampai ke siswa kelasnya** lewat jadwal + token: jadwal
+  terikat rombel, siswa hanya bisa masuk ujian kelasnya sendiri, dan soal
+  yang tampil adalah soal dari paket yang dipakai jadwal itu — apa pun
+  perangkat yang dipakai siswa.
+- **Jawaban terakhir tidak hilang:** sebelum ujian dikirim, aplikasi
+  memastikan simpanan otomatis terakhir sudah sampai ke server dulu baru
+  nilai dihitung.

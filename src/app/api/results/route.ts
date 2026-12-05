@@ -1,0 +1,120 @@
+import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
+import { canSeePackage, visibleClasses } from "@/lib/scope";
+import { isAnswerCorrect } from "@/lib/question-types";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const me = await requireUser(["admin", "guru"]);
+  if (me instanceof Response) return me;
+  const classes = await visibleClasses(me);
+  const packageId = new URL(req.url).searchParams.get("packageId");
+
+  const results = await query<{
+    id: number;
+    student_name: string;
+    nis: string;
+    rombel: string;
+    schedule_title: string;
+    package_title: string;
+    package_id: number;
+    score: number | null;
+    started_at: string;
+    finished_at: string | null;
+  }>(
+    me.role === "admin"
+      ? `SELECT a.id, s.name AS student_name, s.nis, s.rombel,
+              sc.title AS schedule_title, p.title AS package_title, p.id AS package_id,
+              a.score, a.started_at, a.finished_at
+         FROM attempts a
+         JOIN students s ON s.id = a.student_id
+         JOIN schedules sc ON sc.id = a.schedule_id
+         JOIN packages p ON p.id = sc.package_id
+         WHERE a.status = 'finished'
+         ORDER BY a.finished_at DESC`
+      : `SELECT a.id, s.name AS student_name, s.nis, s.rombel,
+              sc.title AS schedule_title, p.title AS package_title, p.id AS package_id,
+              a.score, a.started_at, a.finished_at
+         FROM attempts a
+         JOIN students s ON s.id = a.student_id
+         JOIN schedules sc ON sc.id = a.schedule_id
+         JOIN packages p ON p.id = sc.package_id
+         WHERE a.status = 'finished' AND s.rombel = ANY($1)
+         ORDER BY a.finished_at DESC`,
+    me.role === "admin" ? [] : [classes]
+  );
+
+  // Paket yang terlihat (untuk pemilih analisis butir soal).
+  const pkgs = await query<{ id: number; title: string; owner_id: number | null }>(
+    `SELECT id, title, owner_id FROM packages ORDER BY title`
+  );
+  const visiblePackages = pkgs.rows.filter((p) => canSeePackage(me, p));
+
+  let analysis = null;
+  if (packageId) {
+    const pid = Number(packageId);
+    const pkg = visiblePackages.find((p) => p.id === pid);
+    if (!pkg) {
+      return NextResponse.json(
+        { error: "Paket ini milik guru lain dan tidak dapat dianalisis." },
+        { status: 403 }
+      );
+    }
+    const qs = await query<{
+      id: number;
+      type: string;
+      question_text: string;
+      options: string[];
+      correct_index: number;
+      answer: Record<string, unknown> | null;
+      weight: number;
+    }>(
+      `SELECT id, type, question_text, options, correct_index, answer, weight
+       FROM questions WHERE package_id = $1 ORDER BY sort_order, id`,
+      [pid]
+    );
+    const attempts = await query<{ answers: Record<string, unknown> }>(
+      `SELECT a.answers FROM attempts a
+       JOIN schedules sc ON sc.id = a.schedule_id
+       WHERE sc.package_id = $1 AND a.status = 'finished'`,
+      [pid]
+    );
+    analysis = {
+      packageId: pid,
+      totalAttempts: attempts.rows.length,
+      items: qs.rows.map((q) => {
+        let correct = 0;
+        let answered = 0;
+        const manual = q.type === "uraian";
+        for (const a of attempts.rows) {
+          const ans = (a.answers ?? {})[String(q.id)];
+          if (ans !== undefined && ans !== null && ans !== "" && !(Array.isArray(ans) && ans.length === 0)) {
+            answered += 1;
+            if (!manual && isAnswerCorrect(q, ans)) correct += 1;
+          }
+        }
+        return {
+          id: q.id,
+          type: q.type,
+          question_text: q.question_text,
+          options: q.options,
+          correct_index: q.correct_index,
+          answer: q.answer,
+          weight: Number(q.weight),
+          answered,
+          correct,
+          // Uraian dinilai manual — tidak ada % benar otomatis.
+          percent: manual || answered === 0 ? null : Math.round((correct / answered) * 100),
+        };
+      }),
+    };
+  }
+
+  return NextResponse.json({
+    results: results.rows,
+    packages: visiblePackages,
+    analysis,
+  });
+}

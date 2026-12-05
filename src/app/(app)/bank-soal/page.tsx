@@ -1,0 +1,1152 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "@/lib/client";
+import {
+  DIFFICULTIES,
+  QUESTION_TYPES,
+  rowToDraft,
+  typeLabel,
+  validateDraft,
+  type Difficulty,
+  type DraftQuestion,
+  type QuestionType,
+} from "@/lib/question-types";
+
+interface PackageItem {
+  id: number;
+  title: string;
+  subject: string;
+  description: string;
+  owner_id: number | null;
+  label: string;
+  editable: boolean;
+  question_count: number;
+}
+
+interface Question {
+  id: number;
+  question_text: string;
+  options: string[];
+  correct_index: number;
+  weight: number;
+  image_url: string | null;
+  type: string;
+  answer: Record<string, unknown> | null;
+}
+
+const EMPTY_OPTIONS = ["", "", "", ""];
+
+const COUNT_FIELDS: { key: QuestionType; label: string }[] = [
+  { key: "pilihan_ganda", label: "Pilihan Ganda" },
+  { key: "pilihan_ganda_kompleks", label: "Pilihan Ganda Kompleks" },
+  { key: "benar_salah", label: "Benar / Salah" },
+  { key: "isian", label: "Isian" },
+  { key: "uraian", label: "Uraian" },
+];
+
+export default function BankSoalPage() {
+  const [packages, setPackages] = useState<PackageItem[]>([]);
+  const [selected, setSelected] = useState<PackageItem | null>(null);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const [pTitle, setPTitle] = useState("");
+  const [pSubject, setPSubject] = useState("");
+  const [pDesc, setPDesc] = useState("");
+
+  // Form soal manual (semua jenis)
+  const [qType, setQType] = useState<QuestionType>("pilihan_ganda");
+  const [qText, setQText] = useState("");
+  const [qOptions, setQOptions] = useState<string[]>([...EMPTY_OPTIONS]);
+  const [qCorrect, setQCorrect] = useState(0);
+  const [qCorrectMulti, setQCorrectMulti] = useState<number[]>([]);
+  const [qCorrectValue, setQCorrectValue] = useState(true);
+  const [qExpected, setQExpected] = useState("");
+  const [qAlternatives, setQAlternatives] = useState("");
+  const [qModel, setQModel] = useState("");
+  const [qGuide, setQGuide] = useState("");
+  const [qWeight, setQWeight] = useState(1);
+  const [qImage, setQImage] = useState("");
+  const [editQId, setEditQId] = useState<number | null>(null);
+
+  async function loadPackages() {
+    try {
+      const d = await api<{ packages: PackageItem[] }>("/api/packages");
+      setPackages(d.packages);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal memuat paket.");
+    }
+  }
+
+  async function loadQuestions(pkg: PackageItem) {
+    try {
+      const d = await api<{ questions: Question[] }>(
+        `/api/packages/${pkg.id}/questions`
+      );
+      setQuestions(d.questions);
+      setSelected(pkg);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal memuat soal.");
+    }
+  }
+
+  useEffect(() => {
+    loadPackages();
+  }, []);
+
+  async function createPackage(e: React.FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    try {
+      await api("/api/packages", {
+        method: "POST",
+        body: JSON.stringify({ title: pTitle, subject: pSubject, description: pDesc }),
+      });
+      setPTitle("");
+      setPSubject("");
+      setPDesc("");
+      setMsg("Paket soal dibuat.");
+      await loadPackages();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal membuat paket.");
+    }
+  }
+
+  async function deletePackage(pkg: PackageItem) {
+    if (!confirm(`Hapus paket "${pkg.title}" beserta semua soalnya?`)) return;
+    try {
+      await api(`/api/packages/${pkg.id}`, { method: "DELETE" });
+      if (selected?.id === pkg.id) {
+        setSelected(null);
+        setQuestions([]);
+      }
+      setMsg("Paket dihapus.");
+      await loadPackages();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menghapus paket.");
+    }
+  }
+
+  function resetQForm() {
+    setQType("pilihan_ganda");
+    setQText("");
+    setQOptions([...EMPTY_OPTIONS]);
+    setQCorrect(0);
+    setQCorrectMulti([]);
+    setQCorrectValue(true);
+    setQExpected("");
+    setQAlternatives("");
+    setQModel("");
+    setQGuide("");
+    setQWeight(1);
+    setQImage("");
+    setEditQId(null);
+  }
+
+  function startEditQ(q: Question) {
+    const d = rowToDraft(q);
+    setEditQId(q.id);
+    setQType(d.type);
+    setQText(d.question_text);
+    const opts = [...d.options];
+    while (opts.length < 4) opts.push("");
+    setQOptions(opts.slice(0, 6));
+    setQCorrect(d.correct_index ?? 0);
+    setQCorrectMulti(d.correct_indexes ?? []);
+    setQCorrectValue(d.correct_value ?? true);
+    setQExpected(d.expected_answer ?? "");
+    setQAlternatives((d.alternatives ?? []).join("\n"));
+    setQModel(d.model_answer ?? "");
+    setQGuide(d.scoring_guide ?? "");
+    setQWeight(Number(q.weight));
+    setQImage(q.image_url ?? "");
+  }
+
+  function buildDraft(): DraftQuestion {
+    const base = { question_text: qText, weight: qWeight };
+    switch (qType) {
+      case "pilihan_ganda":
+        return {
+          ...base,
+          type: qType,
+          options: qOptions.map((o) => o.trim()),
+          correct_index: qCorrect,
+        };
+      case "pilihan_ganda_kompleks":
+        return {
+          ...base,
+          type: qType,
+          options: qOptions.map((o) => o.trim()).filter((o) => o),
+          correct_index: null,
+          correct_indexes: qCorrectMulti,
+        };
+      case "benar_salah":
+        return {
+          ...base,
+          type: qType,
+          options: ["Benar", "Salah"],
+          correct_index: qCorrectValue ? 0 : 1,
+          correct_value: qCorrectValue,
+        };
+      case "isian":
+        return {
+          ...base,
+          type: qType,
+          options: [],
+          correct_index: null,
+          expected_answer: qExpected,
+          alternatives: qAlternatives
+            .split("\n")
+            .map((a) => a.trim())
+            .filter((a) => a),
+        };
+      case "uraian":
+        return {
+          ...base,
+          type: qType,
+          options: [],
+          correct_index: null,
+          model_answer: qModel,
+          scoring_guide: qGuide,
+        };
+    }
+  }
+
+  async function saveQuestion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setErr("");
+    setMsg("");
+    const v = validateDraft(buildDraft());
+    if (!v.ok) {
+      setErr(v.error);
+      return;
+    }
+    const payload = { ...v.draft, image_url: qImage };
+    try {
+      if (editQId) {
+        await api(`/api/questions/${editQId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        setMsg("Soal diperbarui.");
+      } else {
+        await api(`/api/packages/${selected.id}/questions`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setMsg("Soal ditambahkan.");
+      }
+      resetQForm();
+      await loadQuestions(selected);
+      await loadPackages();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menyimpan soal.");
+    }
+  }
+
+  async function deleteQuestion(id: number) {
+    if (!confirm("Hapus soal ini?")) return;
+    try {
+      await api(`/api/questions/${id}`, { method: "DELETE" });
+      if (selected) await loadQuestions(selected);
+      await loadPackages();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menghapus soal.");
+    }
+  }
+
+  function keySummary(q: Question): string {
+    const d = rowToDraft(q);
+    switch (d.type) {
+      case "pilihan_ganda":
+        return `Kunci: ${String.fromCharCode(65 + (d.correct_index ?? 0))}`;
+      case "pilihan_ganda_kompleks":
+        return `Kunci: ${(d.correct_indexes ?? [])
+          .map((i) => String.fromCharCode(65 + i))
+          .join(", ")}`;
+      case "benar_salah":
+        return `Kunci: ${d.correct_value ? "Benar" : "Salah"}`;
+      case "isian":
+        return `Kunci: ${d.expected_answer ?? ""}${
+          d.alternatives && d.alternatives.length > 0
+            ? ` (juga diterima: ${d.alternatives.join(", ")})`
+            : ""
+        }`;
+      case "uraian":
+        return `Dinilai manual. Jawaban model: ${d.model_answer ?? ""}`;
+    }
+  }
+
+  return (
+    <div>
+      <h2>3. Bank Soal &amp; Multimedia</h2>
+      <p className="page-sub">
+        Paket soal dimiliki per akun guru. Paket guru lain tidak terlihat di sini.
+      </p>
+      {err && <div className="error">{err}</div>}
+      {msg && <div className="success">{msg}</div>}
+
+      <AiGeneratorPanel
+        packages={packages}
+        onSaved={async (pkgId) => {
+          await loadPackages();
+          const d = await api<{ packages: PackageItem[] }>("/api/packages");
+          const pkg = d.packages.find((p) => p.id === pkgId);
+          if (pkg) await loadQuestions(pkg);
+        }}
+        setErr={setErr}
+        setMsg={setMsg}
+      />
+
+      <div className="card">
+        <h3>Buat Paket Soal</h3>
+        <form onSubmit={createPackage}>
+          <div className="form-inline">
+            <div className="form-row">
+              <label>Judul Paket</label>
+              <input
+                className="input"
+                value={pTitle}
+                onChange={(e) => setPTitle(e.target.value)}
+                placeholder="cth. Matematika — Paket 1"
+                required
+              />
+            </div>
+            <div className="form-row">
+              <label>Mata Pelajaran</label>
+              <input
+                className="input"
+                value={pSubject}
+                onChange={(e) => setPSubject(e.target.value)}
+                placeholder="cth. Matematika"
+              />
+            </div>
+            <div className="form-row">
+              <label>Keterangan</label>
+              <input
+                className="input"
+                value={pDesc}
+                onChange={(e) => setPDesc(e.target.value)}
+              />
+            </div>
+            <button className="btn btn-primary" type="submit">
+              Buat Paket
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3>Daftar Paket</h3>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Paket</th>
+                <th>Mata Pelajaran</th>
+                <th>Pemilik</th>
+                <th>Soal</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {packages.map((p) => (
+                <tr key={p.id}>
+                  <td className="wrap">{p.title}</td>
+                  <td>{p.subject || "—"}</td>
+                  <td>
+                    <span
+                      className={`badge ${
+                        p.label.startsWith("Paket saya")
+                          ? "badge-blue"
+                          : p.label.startsWith("Paket bersama")
+                            ? "badge-green"
+                            : "badge-gray"
+                      }`}
+                    >
+                      {p.label}
+                    </span>
+                  </td>
+                  <td>{p.question_count}</td>
+                  <td>
+                    <div className="btn-row">
+                      <button className="btn btn-sm" onClick={() => loadQuestions(p)}>
+                        Lihat Soal
+                      </button>
+                      {p.editable && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => deletePackage(p)}
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {packages.length === 0 && (
+          <p className="muted mt">Belum ada paket soal yang terlihat untuk Anda.</p>
+        )}
+      </div>
+
+      {selected && (
+        <div className="card">
+          <h3>
+            Soal — {selected.title}{" "}
+            <span className="badge badge-gray">{selected.label}</span>
+          </h3>
+          {questions.map((q, i) => {
+            const d = rowToDraft(q);
+            return (
+              <div
+                key={q.id}
+                style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                  padding: 12,
+                  marginBottom: 10,
+                }}
+              >
+                <strong>
+                  {i + 1}. {q.question_text}
+                </strong>{" "}
+                <span className="badge badge-blue">{typeLabel(q.type)}</span>{" "}
+                <span className="badge badge-blue">Bobot {Number(q.weight)}</span>
+                {q.image_url && (
+                  <div className="mt">
+                    <img
+                      src={q.image_url}
+                      alt="Gambar soal"
+                      style={{ maxWidth: "100%", maxHeight: 220, borderRadius: 8 }}
+                    />
+                  </div>
+                )}
+                {d.options.length > 0 && (
+                  <ol type="A" style={{ margin: "8px 0" }}>
+                    {d.options.map((o, idx) => {
+                      const isKey =
+                        d.type === "pilihan_ganda_kompleks"
+                          ? (d.correct_indexes ?? []).includes(idx)
+                          : idx === (d.correct_index ?? -1);
+                      return (
+                        <li
+                          key={idx}
+                          style={{
+                            fontWeight: isKey ? 700 : 400,
+                            color: isKey ? "var(--success)" : undefined,
+                          }}
+                        >
+                          {o}
+                          {isKey ? " ✓ (kunci)" : ""}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <p className="hint" style={{ margin: "4px 0" }}>
+                  {keySummary(q)}
+                </p>
+                {selected.editable && (
+                  <div className="btn-row">
+                    <button className="btn btn-sm" onClick={() => startEditQ(q)}>
+                      Ubah
+                    </button>
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => deleteQuestion(q.id)}
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {questions.length === 0 && (
+            <p className="muted">Belum ada soal di paket ini.</p>
+          )}
+
+          {selected.editable && (
+            <form onSubmit={saveQuestion} className="mt">
+              <h3>{editQId ? "Ubah Soal" : "Tambah Soal"}</h3>
+              <div className="form-row">
+                <label>Jenis Soal</label>
+                <select
+                  className="input"
+                  value={qType}
+                  onChange={(e) => setQType(e.target.value as QuestionType)}
+                >
+                  {QUESTION_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label>Pertanyaan</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={qText}
+                  onChange={(e) => setQText(e.target.value)}
+                  required
+                />
+              </div>
+
+              {(qType === "pilihan_ganda" || qType === "pilihan_ganda_kompleks") && (
+                <>
+                  {qOptions.map((o, idx) => (
+                    <div key={idx} className="form-row">
+                      <label>
+                        Pilihan {String.fromCharCode(65 + idx)}
+                        {qType === "pilihan_ganda" && idx === qCorrect
+                          ? " (kunci jawaban)"
+                          : ""}
+                        {qType === "pilihan_ganda_kompleks" &&
+                        qCorrectMulti.includes(idx)
+                          ? " (kunci jawaban)"
+                          : ""}
+                      </label>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                        {qType === "pilihan_ganda" ? (
+                          <input
+                            type="radio"
+                            name="correct"
+                            checked={qCorrect === idx}
+                            onChange={() => setQCorrect(idx)}
+                            title="Jadikan kunci jawaban"
+                          />
+                        ) : (
+                          <input
+                            type="checkbox"
+                            checked={qCorrectMulti.includes(idx)}
+                            onChange={() =>
+                              setQCorrectMulti((prev) =>
+                                prev.includes(idx)
+                                  ? prev.filter((x) => x !== idx)
+                                  : [...prev, idx].sort((a, b) => a - b)
+                              )
+                            }
+                            title="Tandai sebagai salah satu kunci jawaban"
+                          />
+                        )}
+                        <input
+                          className="input"
+                          value={o}
+                          onChange={(e) => {
+                            const next = [...qOptions];
+                            next[idx] = e.target.value;
+                            setQOptions(next);
+                          }}
+                          required={qType === "pilihan_ganda"}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {qType === "pilihan_ganda_kompleks" && (
+                    <p className="hint">
+                      Centang minimal 2 kunci jawaban. Pilihan boleh lebih dari 4 —
+                      kosongkan yang tidak dipakai.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {qType === "benar_salah" && (
+                <div className="form-row">
+                  <label>Pernyataan ini bernilai</label>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className={`btn ${qCorrectValue ? "btn-primary" : ""}`}
+                      onClick={() => setQCorrectValue(true)}
+                    >
+                      Benar
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${!qCorrectValue ? "btn-primary" : ""}`}
+                      onClick={() => setQCorrectValue(false)}
+                    >
+                      Salah
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {qType === "isian" && (
+                <>
+                  <div className="form-row">
+                    <label>Jawaban yang Diharapkan</label>
+                    <input
+                      className="input"
+                      value={qExpected}
+                      onChange={(e) => setQExpected(e.target.value)}
+                      placeholder="cth. fotosintesis"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label>Jawaban Lain yang Juga Diterima (opsional, satu per baris)</label>
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={qAlternatives}
+                      onChange={(e) => setQAlternatives(e.target.value)}
+                    />
+                    <p className="hint">
+                      Penilaian tidak membedakan huruf besar/kecil dan spasi berlebih.
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {qType === "uraian" && (
+                <>
+                  <div className="form-row">
+                    <label>Jawaban Model</label>
+                    <textarea
+                      className="textarea"
+                      rows={3}
+                      value={qModel}
+                      onChange={(e) => setQModel(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label>Panduan Penskoran (opsional)</label>
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={qGuide}
+                      onChange={(e) => setQGuide(e.target.value)}
+                    />
+                    <p className="hint">
+                      Uraian dinilai manual oleh guru dan tidak masuk nilai otomatis.
+                    </p>
+                  </div>
+                </>
+              )}
+
+              <div className="form-inline">
+                <div className="form-row">
+                  <label>Bobot Soal</label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    className="input"
+                    value={qWeight}
+                    onChange={(e) => setQWeight(Number(e.target.value) || 1)}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>Gambar Soal (URL, opsional)</label>
+                  <input
+                    className="input"
+                    value={qImage}
+                    onChange={(e) => setQImage(e.target.value)}
+                    placeholder="https://…"
+                  />
+                </div>
+              </div>
+              <div className="btn-row">
+                <button className="btn btn-primary" type="submit">
+                  {editQId ? "Simpan Perubahan" : "Tambah Soal"}
+                </button>
+                {editQId && (
+                  <button type="button" className="btn" onClick={resetQForm}>
+                    Batal
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+          {!selected.editable && (
+            <p className="hint">
+              Paket ini bukan milik Anda (atau paket bersama) — hanya admin yang
+              dapat mengubahnya.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Panel "Buat Soal dengan AI" (Gemini) — draf ditinjau dulu, baru disimpan.
+// ---------------------------------------------------------------------------
+
+function AiGeneratorPanel({
+  packages,
+  onSaved,
+  setErr,
+  setMsg,
+}: {
+  packages: PackageItem[];
+  onSaved: (packageId: number) => Promise<void>;
+  setErr: (s: string) => void;
+  setMsg: (s: string) => void;
+}) {
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [rombelOptions, setRombelOptions] = useState<string[]>([]);
+  const [subject, setSubject] = useState("");
+  const [rombel, setRombel] = useState("");
+  const [material, setMaterial] = useState("");
+  const [difficulty, setDifficulty] = useState<Difficulty>("sedang");
+  const [counts, setCounts] = useState<Record<QuestionType, number>>({
+    pilihan_ganda: 5,
+    pilihan_ganda_kompleks: 0,
+    benar_salah: 0,
+    isian: 0,
+    uraian: 0,
+  });
+  const total = COUNT_FIELDS.reduce((s, f) => s + (counts[f.key] || 0), 0);
+  const [drafts, setDrafts] = useState<DraftQuestion[] | null>(null);
+  const [rejected, setRejected] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState<string>("new");
+  const [newTitle, setNewTitle] = useState("");
+
+  useEffect(() => {
+    api<{ configured: boolean }>("/api/ai-generate")
+      .then((d) => setConfigured(d.configured))
+      .catch(() => setConfigured(false));
+    api<{ user: { role: string; classes?: string[] } }>("/api/me")
+      .then(async (d) => {
+        if (d.user.role === "guru") {
+          setRombelOptions(d.user.classes ?? []);
+        } else {
+          const st = await api<{ classes: string[] }>("/api/students");
+          setRombelOptions(st.classes ?? []);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const effectiveRombel = rombel || rombelOptions[0] || "";
+  const editablePackages = packages.filter((p) => p.editable);
+
+  async function generate() {
+    setErr("");
+    setMsg("");
+    setBusy(true);
+    try {
+      const d = await api<{
+        drafts: DraftQuestion[];
+        rejected: number;
+        rejectedErrors: string[];
+      }>("/api/ai-generate", {
+        method: "POST",
+        body: JSON.stringify({
+          subject: subject.trim(),
+          material: material.trim(),
+          rombel: effectiveRombel,
+          counts,
+          difficulty,
+        }),
+      });
+      setDrafts(d.drafts);
+      setRejected(d.rejected);
+      if (d.drafts.length === 0) {
+        setErr("AI tidak menghasilkan soal yang valid kali ini. Coba lagi atau perjelas materinya.");
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal membuat soal dengan AI.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateDraft(idx: number, next: DraftQuestion) {
+    setDrafts((prev) => (prev ? prev.map((d, i) => (i === idx ? next : d)) : prev));
+  }
+
+  async function saveDrafts() {
+    if (!drafts || drafts.length === 0) return;
+    setErr("");
+    setMsg("");
+    // Validasi di client dengan aturan yang sama seperti server.
+    for (let i = 0; i < drafts.length; i++) {
+      const v = validateDraft(drafts[i]);
+      if (!v.ok) {
+        setErr(`Draf soal ke-${i + 1} belum valid: ${v.error}`);
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = { drafts, subject: subject.trim() };
+      if (target === "new") {
+        body.newPackageTitle = newTitle.trim();
+      } else {
+        body.packageId = Number(target);
+      }
+      const d = await api<{ packageId: number; saved: number }>("/api/ai-generate/save", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setMsg(`${d.saved} soal hasil AI tersimpan ke paket.`);
+      setDrafts(null);
+      setRejected(0);
+      await onSaved(d.packageId);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menyimpan soal hasil AI.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <h3>✨ Buat Soal dengan AI</h3>
+      {configured === false && (
+        <p className="error">
+          Kunci API Gemini belum diatur, jadi tombol buat soal belum aktif.
+          Admin dapat mengisinya di menu Data Sekolah &amp; Pengguna (bagian
+          Kunci API Gemini) — kunci gratis dari Google AI Studio — atau lewat
+          variabel <code>GEMINI_API_KEY</code> di Vercel.
+        </p>
+      )}
+      <div className="form-inline">
+        <div className="form-row">
+          <label>Mata Pelajaran</label>
+          <input
+            className="input"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="cth. Matematika"
+          />
+        </div>
+        <div className="form-row">
+          <label>Kelas</label>
+          {rombelOptions.length > 0 ? (
+            <select
+              className="input"
+              value={effectiveRombel}
+              onChange={(e) => setRombel(e.target.value)}
+            >
+              {rombelOptions.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="input"
+              value={rombel}
+              onChange={(e) => setRombel(e.target.value)}
+              placeholder="cth. Kelas IV"
+            />
+          )}
+        </div>
+      </div>
+      <div className="form-row">
+        <label>Materi / Topik</label>
+        <textarea
+          className="textarea"
+          rows={2}
+          value={material}
+          onChange={(e) => setMaterial(e.target.value)}
+          placeholder="cth. Pecahan sederhana: mengenal 1/2, 1/3, 1/4 dan pecahan senilai."
+        />
+      </div>
+      <div className="form-row">
+        <label>Tingkat Kesulitan</label>
+        <select
+          className="input"
+          value={difficulty}
+          onChange={(e) => setDifficulty(e.target.value as Difficulty)}
+        >
+          {DIFFICULTIES.map((d) => (
+            <option key={d} value={d}>
+              {d === "mudah" ? "Mudah" : d === "sedang" ? "Sedang" : "Sulit"}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="form-row">
+        <label>Jumlah Soal per Jenis (total maks. 40)</label>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+          {COUNT_FIELDS.map((f) => (
+            <label
+              key={f.key}
+              style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}
+            >
+              {f.label}
+              <input
+                type="number"
+                min={0}
+                max={20}
+                className="input"
+                style={{ width: 64 }}
+                value={counts[f.key]}
+                onChange={(e) =>
+                  setCounts({
+                    ...counts,
+                    [f.key]: Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))),
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="btn-row">
+        <button
+          className="btn btn-primary"
+          type="button"
+          disabled={
+            busy || configured !== true || !subject.trim() || !material.trim() ||
+            !effectiveRombel || total === 0 || total > 40
+          }
+          onClick={generate}
+        >
+          {busy && !drafts ? "AI sedang menyusun soal…" : drafts ? "Buat Ulang" : "Buat Soal"}
+        </button>
+        <span className="hint">Total: {total} soal</span>
+      </div>
+
+      {drafts && drafts.length > 0 && (
+        <div className="mt">
+          <h3>Draf Soal — Tinjau &amp; Ubah Sebelum Disimpan</h3>
+          {rejected > 0 && (
+            <p className="hint">
+              {rejected} draf dari AI ditolak karena tidak valid dan tidak ditampilkan.
+            </p>
+          )}
+          {drafts.map((d, di) => (
+            <DraftEditor
+              key={di}
+              index={di}
+              draft={d}
+              onChange={(next) => updateDraft(di, next)}
+              onRemove={() =>
+                setDrafts((prev) => (prev ? prev.filter((_, x) => x !== di) : prev))
+              }
+            />
+          ))}
+          <div className="form-inline mt">
+            <div className="form-row">
+              <label>Simpan Ke</label>
+              <select
+                className="input"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              >
+                <option value="new">Paket baru…</option>
+                {editablePackages.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {target === "new" && (
+              <div className="form-row">
+                <label>Judul Paket Baru</label>
+                <input
+                  className="input"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="cth. Matematika — Pecahan (AI)"
+                />
+              </div>
+            )}
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={busy || drafts.length === 0 || (target === "new" && !newTitle.trim())}
+              onClick={saveDrafts}
+            >
+              Simpan {drafts.length} Soal
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DraftEditor({
+  index,
+  draft,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  draft: DraftQuestion;
+  onChange: (d: DraftQuestion) => void;
+  onRemove: () => void;
+}) {
+  const letters = ["A", "B", "C", "D", "E", "F"];
+  return (
+    <div
+      style={{
+        border: "1px solid var(--border)",
+        borderRadius: 8,
+        padding: 12,
+        marginBottom: 10,
+      }}
+    >
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span className="badge badge-blue">{typeLabel(draft.type)}</span>
+        <span className="muted">Draf {index + 1}</span>
+        <label style={{ fontSize: 13 }}>
+          Bobot{" "}
+          <input
+            type="number"
+            min={0.5}
+            step={0.5}
+            className="input"
+            style={{ width: 64 }}
+            value={draft.weight}
+            onChange={(e) => onChange({ ...draft, weight: Number(e.target.value) || 1 })}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn btn-sm btn-danger"
+          style={{ marginLeft: "auto" }}
+          onClick={onRemove}
+        >
+          Buang
+        </button>
+      </div>
+      <textarea
+        className="textarea mt"
+        rows={2}
+        value={draft.question_text}
+        onChange={(e) => onChange({ ...draft, question_text: e.target.value })}
+      />
+      {(draft.type === "pilihan_ganda" || draft.type === "pilihan_ganda_kompleks") && (
+        <div className="mt">
+          {draft.options.map((opt, oi) => {
+            const isKey =
+              draft.type === "pilihan_ganda_kompleks"
+                ? (draft.correct_indexes ?? []).includes(oi)
+                : draft.correct_index === oi;
+            return (
+              <div
+                key={oi}
+                style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}
+              >
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isKey ? "btn-primary" : ""}`}
+                  title="Tandai sebagai kunci jawaban"
+                  onClick={() => {
+                    if (draft.type === "pilihan_ganda_kompleks") {
+                      const cur = draft.correct_indexes ?? [];
+                      onChange({
+                        ...draft,
+                        correct_indexes: isKey
+                          ? cur.filter((x) => x !== oi)
+                          : [...cur, oi].sort((a, b) => a - b),
+                      });
+                    } else {
+                      onChange({ ...draft, correct_index: oi });
+                    }
+                  }}
+                >
+                  {letters[oi]}
+                  {isKey ? " ✓" : ""}
+                </button>
+                <input
+                  className="input"
+                  value={opt}
+                  onChange={(e) => {
+                    const next = [...draft.options];
+                    next[oi] = e.target.value;
+                    onChange({ ...draft, options: next });
+                  }}
+                />
+              </div>
+            );
+          })}
+          <p className="hint">Klik huruf untuk mengubah kunci jawaban.</p>
+        </div>
+      )}
+      {draft.type === "benar_salah" && (
+        <div className="btn-row mt">
+          <button
+            type="button"
+            className={`btn ${draft.correct_value ? "btn-primary" : ""}`}
+            onClick={() => onChange({ ...draft, correct_value: true, correct_index: 0 })}
+          >
+            Kunci: Benar
+          </button>
+          <button
+            type="button"
+            className={`btn ${draft.correct_value === false ? "btn-primary" : ""}`}
+            onClick={() => onChange({ ...draft, correct_value: false, correct_index: 1 })}
+          >
+            Kunci: Salah
+          </button>
+        </div>
+      )}
+      {draft.type === "isian" && (
+        <div className="mt">
+          <div className="form-row">
+            <label>Jawaban yang Diharapkan</label>
+            <input
+              className="input"
+              value={draft.expected_answer ?? ""}
+              onChange={(e) => onChange({ ...draft, expected_answer: e.target.value })}
+            />
+          </div>
+          <div className="form-row">
+            <label>Jawaban Lain yang Diterima (satu per baris)</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={(draft.alternatives ?? []).join("\n")}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  alternatives: e.target.value
+                    .split("\n")
+                    .map((a) => a.trim())
+                    .filter((a) => a),
+                })
+              }
+            />
+          </div>
+        </div>
+      )}
+      {draft.type === "uraian" && (
+        <div className="mt">
+          <div className="form-row">
+            <label>Jawaban Model</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={draft.model_answer ?? ""}
+              onChange={(e) => onChange({ ...draft, model_answer: e.target.value })}
+            />
+          </div>
+          <div className="form-row">
+            <label>Panduan Penskoran</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={draft.scoring_guide ?? ""}
+              onChange={(e) => onChange({ ...draft, scoring_guide: e.target.value })}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

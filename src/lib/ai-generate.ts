@@ -1,0 +1,335 @@
+/**
+ * Generate soal dengan AI (Google Gemini) — semuanya berjalan di server,
+ * kunci API tidak pernah dikirim ke browser.
+ */
+import { query } from "./db";
+import {
+  validateDraft,
+  MAX_GENERATE_TOTAL,
+  MAX_GENERATE_PER_TYPE,
+  DIFFICULTIES,
+  isDifficulty,
+  type Difficulty,
+  type DraftQuestion,
+  type QuestionType,
+} from "./question-types";
+
+/** Diekspor ulang supaya route bisa mengimpor batas dan tingkat kesulitan dari satu tempat. */
+export { MAX_GENERATE_TOTAL, MAX_GENERATE_PER_TYPE, isDifficulty, DIFFICULTIES };
+export type { Difficulty };
+
+/** Model Gemini yang dipakai. Ganti satu konstanta ini bila ingin model lain. */
+export const GEMINI_MODEL = "gemini-2.0-flash";
+
+const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+/** Batas waktu panggilan Gemini (serverless-friendly). */
+const GEMINI_TIMEOUT_MS = 55_000;
+
+export type GenerateCounts = Record<QuestionType, number>;
+
+export interface GenerateInput {
+  subject: string;
+  material: string;
+  rombel: string;
+  counts: GenerateCounts;
+  difficulty: Difficulty;
+}
+
+/** Arahan tingkat kesulitan yang disisipkan ke prompt Gemini. */
+const DIFFICULTY_GUIDE: Record<Difficulty, string> = {
+  mudah:
+    "Tingkat kesulitan: MUDAH — soal mengingat dan memahami dasar (fakta, definisi, contoh sederhana); hindari soal yang butuh penalaran berlapis.",
+  sedang:
+    "Tingkat kesulitan: SEDANG — soal pemahaman dan penerapan (menghubungkan konsep dan mengerjakan contoh dengan satu atau dua langkah).",
+  sulit:
+    "Tingkat kesulitan: SULIT — soal analisis dan penalaran (soal cerita multi-langkah, membedakan konsep yang mirip, atau menerapkan materi pada situasi baru).",
+};
+
+export interface GenerateResult {
+  drafts: DraftQuestion[];
+  /** Jumlah draf dari AI yang ditolak karena tidak valid. */
+  rejected: number;
+  /** Pesan penolakan (maks. beberapa pertama) untuk ditampilkan ke guru. */
+  rejectedErrors: string[];
+}
+
+export type QueryFn = <T = Record<string, unknown>>(
+  text: string,
+  params?: unknown[]
+) => Promise<{ rows: T[]; rowCount: number | null }>;
+
+/**
+ * Cari kunci API Gemini. Urutan: variabel environment GEMINI_API_KEY dulu,
+ * lalu kunci yang disimpan admin di tabel settings. Mengembalikan status
+ * saja bila tidak ada kunci — nilai kunci tidak pernah bocor ke client.
+ */
+export async function resolveGeminiApiKey(
+  queryFn: QueryFn = query
+): Promise<{ configured: boolean; key: string | null; source: "env" | "settings" | null }> {
+  const envKey = (process.env.GEMINI_API_KEY ?? "").trim();
+  if (envKey) return { configured: true, key: envKey, source: "env" };
+  try {
+    const r = await queryFn<{ value: string }>(
+      `SELECT value FROM settings WHERE key = 'gemini_api_key'`
+    );
+    const v = (r.rows[0]?.value ?? "").trim();
+    if (v) return { configured: true, key: v, source: "settings" };
+  } catch {
+    // Tabel settings belum ada / DB belum siap — anggap belum diatur.
+  }
+  return { configured: false, key: null, source: null };
+}
+
+/** Bangun prompt terstruktur (Bahasa Indonesia) untuk Gemini. */
+export function buildAiPrompt(input: GenerateInput): string {
+  const parts: string[] = [];
+  if (input.counts.pilihan_ganda > 0)
+    parts.push(`${input.counts.pilihan_ganda} soal pilihan ganda`);
+  if (input.counts.pilihan_ganda_kompleks > 0)
+    parts.push(`${input.counts.pilihan_ganda_kompleks} soal pilihan ganda kompleks`);
+  if (input.counts.benar_salah > 0)
+    parts.push(`${input.counts.benar_salah} soal pernyataan benar/salah`);
+  if (input.counts.isian > 0)
+    parts.push(`${input.counts.isian} soal isian`);
+  if (input.counts.uraian > 0)
+    parts.push(`${input.counts.uraian} soal uraian`);
+  const total = Object.values(input.counts).reduce((a, b) => a + b, 0);
+
+  return [
+    "Kamu adalah pembuat soal ujian sekolah yang teliti. Buat soal dalam Bahasa Indonesia",
+    `untuk mata pelajaran ${input.subject}, kelas ${input.rombel}, dengan materi: ${input.material}.`,
+    "",
+    `Buat tepat ${total} soal dengan komposisi berikut: ${parts.join(", ")}.`,
+    "",
+    DIFFICULTY_GUIDE[input.difficulty],
+    "",
+    "Aturan tiap jenis soal (WAJIB dipatuhi):",
+    "- pilihan_ganda: tepat 4 pilihan jawaban (options), tepat 1 kunci jawaban (correct_index 0-3).",
+    "- pilihan_ganda_kompleks: minimal 4 pilihan jawaban, minimal 2 kunci jawaban (correct_indexes, mis. [0, 2]).",
+    "- benar_salah: satu pernyataan, lalu correct_value true bila pernyataan benar atau false bila salah.",
+    "- isian: pertanyaan dengan titik-titik ___ untuk jawaban, lalu expected_answer berisi jawaban yang diharapkan.",
+    "- uraian: pertanyaan terbuka, lalu model_answer berisi jawaban model dan scoring_guide berisi panduan penskoran singkat.",
+    "",
+    "Soal harus sesuai materi dan jelas, dan setiap soal harus mengikuti tingkat kesulitan di atas.",
+    "Jangan sertakan penjelasan tambahan, pembuka, atau penutup — hanya JSON.",
+    "",
+    "Kembalikan HANYA sebuah array JSON dengan objek seperti contoh berikut:",
+    JSON.stringify([
+      {
+        type: "pilihan_ganda",
+        question_text: "Contoh pertanyaan?",
+        options: ["A", "B", "C", "D"],
+        correct_index: 1,
+        weight: 1,
+      },
+      {
+        type: "pilihan_ganda_kompleks",
+        question_text: "Contoh pertanyaan kompleks?",
+        options: ["A", "B", "C", "D"],
+        correct_indexes: [0, 2],
+        weight: 1,
+      },
+      {
+        type: "benar_salah",
+        question_text: "Contoh pernyataan.",
+        correct_value: true,
+        weight: 1,
+      },
+      {
+        type: "isian",
+        question_text: "Ibu kota Indonesia adalah ___.",
+        expected_answer: "Jakarta",
+        weight: 1,
+      },
+      {
+        type: "uraian",
+        question_text: "Jelaskan dengan bahasamu sendiri.",
+        model_answer: "Jawaban model singkat.",
+        scoring_guide: "Nilai penuh bila menyebut ...",
+        weight: 2,
+      },
+    ]),
+  ].join("\n");
+}
+
+/** Ambil JSON dari teks jawaban model (tahan terhadap pagar kode ```json). */
+export function extractJsonFromText(text: string): unknown {
+  let t = text.trim();
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fence) t = fence[1].trim();
+  try {
+    return JSON.parse(t);
+  } catch {
+    // Cari array/objek JSON pertama di dalam teks.
+    const start = t.search(/[\[{]/);
+    if (start >= 0) {
+      const candidate = t.slice(start);
+      try {
+        return JSON.parse(candidate);
+      } catch {
+        // coba potong di penutup terakhir
+        const end = Math.max(
+          candidate.lastIndexOf("]"),
+          candidate.lastIndexOf("}")
+        );
+        if (end > 0) {
+          try {
+            return JSON.parse(candidate.slice(0, end + 1));
+          } catch {
+            // jatuh ke error di bawah
+          }
+        }
+      }
+    }
+    throw new Error(
+      "Jawaban AI tidak dapat dibaca sebagai JSON. Coba generate ulang."
+    );
+  }
+}
+
+/**
+ * Uraikan respons mentah Gemini menjadi draf soal tervalidasi.
+ * Draf yang tidak valid dibuang dan dilaporkan jumlahnya, bukan membuat
+ * seluruh generate gagal.
+ */
+export function parseGeminiResponse(data: unknown): GenerateResult {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Jawaban AI tidak dapat dibaca. Coba generate ulang.");
+  }
+  const d = data as Record<string, unknown>;
+  const feedback = d.promptFeedback as Record<string, unknown> | undefined;
+  if (typeof feedback?.blockReason === "string") {
+    throw new Error(
+      "Permintaan diblokir oleh filter keamanan AI. Ubah kata-kata materinya lalu coba lagi."
+    );
+  }
+  const candidates = d.candidates as unknown[];
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    throw new Error("AI tidak mengembalikan soal. Coba generate ulang.");
+  }
+  const parts = (
+    candidates[0] as Record<string, unknown> | undefined
+  )?.content as Record<string, unknown> | undefined;
+  const partList = parts?.parts as unknown[];
+  const text = Array.isArray(partList)
+    ? partList
+        .map((p) => (p as Record<string, unknown>)?.text)
+        .filter((t): t is string => typeof t === "string")
+        .join("\n")
+    : "";
+  if (!text.trim()) {
+    throw new Error("AI mengembalikan jawaban kosong. Coba generate ulang.");
+  }
+  const parsed = extractJsonFromText(text);
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : (parsed as Record<string, unknown>)?.questions;
+  if (!Array.isArray(rawList)) {
+    throw new Error(
+      "Jawaban AI tidak berisi daftar soal. Coba generate ulang."
+    );
+  }
+  const drafts: DraftQuestion[] = [];
+  const rejectedErrors: string[] = [];
+  for (const raw of rawList) {
+    const v = validateDraft(raw);
+    if (v.ok) {
+      drafts.push(v.draft);
+    } else {
+      rejectedErrors.push(v.error);
+    }
+  }
+  if (drafts.length === 0) {
+    throw new Error(
+      `Semua ${rawList.length} draf dari AI tidak valid (${rejectedErrors[0] ?? "format tidak sesuai"}). Coba generate ulang.`
+    );
+  }
+  return { drafts, rejected: rejectedErrors.length, rejectedErrors: rejectedErrors.slice(0, 3) };
+}
+
+/** Terjemahkan kegagalan HTTP Gemini menjadi pesan berbahasa Indonesia. */
+export function geminiHttpError(status: number, bodyText: string): Error {
+  let detail = "";
+  try {
+    const j = JSON.parse(bodyText) as Record<string, unknown>;
+    const err = j.error as Record<string, unknown> | undefined;
+    if (typeof err?.message === "string") detail = err.message;
+  } catch {
+    // abaikan — pakai pesan umum
+  }
+  if (status === 400)
+    return new Error(
+      "Kunci API Gemini tidak valid. Periksa kembali kunci di pengaturan."
+    );
+  if (status === 403)
+    return new Error(
+      "Kunci API Gemini ditolak (akses tidak diizinkan). Periksa kunci dan pastikan API Generative Language aktif."
+    );
+  if (status === 404)
+    return new Error(
+      "Model AI tidak ditemukan. Hubungi admin — nama model di aplikasi mungkin sudah berubah."
+    );
+  if (status === 429)
+    return new Error(
+      "Kuota gratis Gemini sudah habis untuk saat ini. Tunggu beberapa saat lalu coba lagi."
+    );
+  if (status >= 500)
+    return new Error(
+      "Server AI sedang bermasalah. Coba lagi beberapa saat lagi."
+    );
+  return new Error(
+    detail
+      ? `Gagal menghubungi AI (${status}): ${detail}`
+      : `Gagal menghubungi AI (kode ${status}). Coba lagi.`
+  );
+}
+
+/**
+ * Panggil Gemini dan kembalikan draf soal tervalidasi.
+ * fetchFn dapat diganti (untuk pengujian) — default fetch global.
+ */
+export async function generateDraftQuestions(
+  input: GenerateInput,
+  opts: { apiKey: string; fetchFn?: typeof fetch }
+): Promise<GenerateResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetchFn(
+      `${GEMINI_URL}?key=${encodeURIComponent(opts.apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: buildAiPrompt(input) }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.7,
+            maxOutputTokens: 4096,
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") {
+      throw new Error(
+        "Permintaan ke AI kehabisan waktu. Coba lagi dengan jumlah soal lebih sedikit."
+      );
+    }
+    throw new Error(
+      "Tidak dapat menghubungi layanan AI. Periksa koneksi internet lalu coba lagi."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) {
+    const bodyText = await res.text().catch(() => "");
+    throw geminiHttpError(res.status, bodyText);
+  }
+  const data: unknown = await res.json().catch(() => null);
+  return parseGeminiResponse(data);
+}
