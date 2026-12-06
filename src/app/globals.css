@@ -42,7 +42,7 @@
 html, body { margin: 0; padding: 0; }
 
 body {
-  font-family: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-family: var(--font-nunito, "Nunito"), var(--font-javanese, "Noto Sans Javanese"), system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   background: var(--brown);
   color: var(--text);
   font-size: 15px;

@@ -93,6 +93,18 @@ Untuk Gemini 3.x, `temperature` tidak dipakai lagi (diabaikan/ditolak)
 dan diganti `thinkingLevel: "low"` agar model berpikir seminimal mungkin
 — tercepat untuk soal berpola ketat.
 
+**Aksara Jawa:** prompt generate memerintahkan model untuk menulis aksara
+Jawa (atau aksara daerah / huruf non-Latin lain dalam materi) apa adanya
+di teks soal, pilihan jawaban, dan kunci jawaban — jangan dialihaksarakan
+ke huruf Latin. Aplikasi juga memuat font **Noto Sans Javanese**
+(`src/app/layout.tsx`, blok Unicode U+A980–U+A9DF) supaya aksara tampil
+benar di semua perangkat, bukan kotak-kotak. Guru tetap wajib meninjau
+draf sebelum disimpan (model kadang tetap mengalihaksarakan). Catatan
+praktis: untuk materi aksara Jawa pakailah **pilihan ganda / kompleks /
+benar-salah** (siswa tinggal mengetuk jawaban); soal **isian** yang
+jawabannya aksara Jawa mengharuskan siswa mengetik aksara Jawa di
+perangkatnya (butuh keyboard Jawa).
+
 ## Menjalankan lokal
 
 ```bash

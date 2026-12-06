@@ -131,6 +131,8 @@ export function buildAiPrompt(input: GenerateInput): string {
     "Kamu adalah pembuat soal ujian sekolah yang teliti. Buat soal dalam Bahasa Indonesia",
     `untuk mata pelajaran ${input.subject}, kelas ${input.rombel}, dengan materi: ${input.material}.`,
     "",
+    "Jika materi mengandung aksara Jawa (atau aksara daerah / huruf non-Latin lainnya), tulis aksara itu apa adanya di teks soal, pilihan jawaban, dan kunci jawaban — jangan dialihaksarakan ke huruf Latin. Contoh: aksara ꦲꦤꦕꦫꦏ tetap ditulis ꦲꦤꦕꦫꦏ.",
+    "",
     `Buat tepat ${total} soal dengan komposisi berikut: ${parts.join(", ")}.`,
     "",
     DIFFICULTY_GUIDE[input.difficulty],
