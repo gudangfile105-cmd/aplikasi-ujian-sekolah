@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
+import { displayRombel } from "@/lib/student-identity";
 
 interface StaffUser {
   id: number;
@@ -500,7 +501,7 @@ export default function SekolahPage() {
                   <td>
                     {u.role === "admin"
                       ? "Admin"
-                      : `Guru${u.classes.length ? ` Kelas ${u.classes.join(", ")}` : ""}`}
+                      : `Guru${u.classes.length ? ` ${u.classes.map(displayRombel).join(", ")}` : ""}`}
                   </td>
                   <td>{u.classes.join(", ") || "—"}</td>
                   <td>

@@ -51,3 +51,13 @@ export function resolveRombel(input: string, known: string[]): string {
   }
   return norm;
 }
+
+/**
+ * Label rombel untuk tampilan: "Kelas V" tetap "Kelas V", "V" menjadi
+ * "Kelas V". Mencegah tampilan ganda "Kelas Kelas V" karena nilai yang
+ * tersimpan sudah ternormalisasi dengan awalan "Kelas ".
+ */
+export function displayRombel(v: string): string {
+  const t = v.trim();
+  return /^kelas\s/i.test(t) ? t : `Kelas ${t}`;
+}

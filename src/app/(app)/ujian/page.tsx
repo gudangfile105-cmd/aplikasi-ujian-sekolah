@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
+import { displayRombel } from "@/lib/student-identity";
 
 interface ExamQuestion {
   id: number;
@@ -485,7 +486,7 @@ export default function UjianPage() {
       <h2>Ujian Saya</h2>
       <p className="page-sub">
         Halo, {me.name}
-        {me.rombel ? ` — Kelas ${me.rombel}` : ""}. Masukkan token ujian dari
+        {me.rombel ? ` — ${displayRombel(me.rombel)}` : ""}. Masukkan token ujian dari
         guru Anda.
       </p>
       {err && <div className="error">{err}</div>}
