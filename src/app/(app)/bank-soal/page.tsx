@@ -70,6 +70,7 @@ export default function BankSoalPage() {
   const [qWeight, setQWeight] = useState(1);
   const [qImage, setQImage] = useState("");
   const [editQId, setEditQId] = useState<number | null>(null);
+  const [editQNum, setEditQNum] = useState<number | null>(null);
 
   async function loadPackages() {
     try {
@@ -144,11 +145,13 @@ export default function BankSoalPage() {
     setQWeight(1);
     setQImage("");
     setEditQId(null);
+    setEditQNum(null);
   }
 
-  function startEditQ(q: Question) {
+  function startEditQ(q: Question, num: number) {
     const d = rowToDraft(q);
     setEditQId(q.id);
+    setEditQNum(num);
     setQType(d.type);
     setQText(d.question_text);
     const opts = [...d.options];
@@ -163,6 +166,10 @@ export default function BankSoalPage() {
     setQGuide(d.scoring_guide ?? "");
     setQWeight(Number(q.weight));
     setQImage(q.image_url ?? "");
+    setErr("");
+    setMsg("");
+    // Formulir Ubah kini tampil langsung di bawah kartu soal yang sedang
+    // diubah (bukan di bawah daftar), jadi tidak perlu menggulir.
   }
 
   function buildDraft(): DraftQuestion {
@@ -243,6 +250,8 @@ export default function BankSoalPage() {
       resetQForm();
       await loadQuestions(selected);
       await loadPackages();
+      // Formulir Ubah tampil di dalam kartu soal, jadi setelah simpan
+      // layar tetap di soal itu dan kunci yang baru langsung terlihat.
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal menyimpan soal.");
     }
@@ -280,6 +289,224 @@ export default function BankSoalPage() {
         return `Dinilai manual. Jawaban model: ${d.model_answer ?? ""}`;
     }
   }
+
+  // Satu formulir dipakai dua tempat: saat Ubah tampil langsung di
+  // dalam kartu soal yang sedang diubah; saat Tambah tampil di bawah
+  // daftar soal. Jadi tidak ada lagi scroll ke bawah saat mengedit.
+  const questionForm = (
+    <form onSubmit={saveQuestion} className="mt">
+      <h3>
+        {editQId
+          ? `Ubah Soal${editQNum ? ` #${editQNum}` : ""}`
+          : "Tambah Soal"}
+      </h3>
+      {editQId && (
+        <p className="hint">
+          Mengubah soal nomor {editQNum ?? ""} —{" "}
+          {(() => {
+            const eq = questions.find((x) => x.id === editQId);
+            return eq ? keySummary(eq) : "";
+          })()}
+          . Pilih kunci jawaban yang baru di bawah, lalu klik Simpan
+          Perubahan.
+        </p>
+      )}
+      {err && <div className="error">{err}</div>}
+      {msg && <div className="success">{msg}</div>}
+      <div className="form-row">
+        <label>Jenis Soal</label>
+        <select
+          className="input"
+          value={qType}
+          onChange={(e) => setQType(e.target.value as QuestionType)}
+        >
+          {QUESTION_TYPES.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="form-row">
+        <label>Pertanyaan</label>
+        <textarea
+          className="textarea"
+          rows={3}
+          value={qText}
+          onChange={(e) => setQText(e.target.value)}
+          required
+        />
+      </div>
+
+      {(qType === "pilihan_ganda" || qType === "pilihan_ganda_kompleks") && (
+        <>
+          {qOptions.map((o, idx) => (
+            <div key={idx} className="form-row">
+              <label>
+                Pilihan {String.fromCharCode(65 + idx)}
+                {qType === "pilihan_ganda" && idx === qCorrect
+                  ? " (kunci jawaban)"
+                  : ""}
+                {qType === "pilihan_ganda_kompleks" &&
+                qCorrectMulti.includes(idx)
+                  ? " (kunci jawaban)"
+                  : ""}
+              </label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                {qType === "pilihan_ganda" ? (
+                  <input
+                    type="radio"
+                    name="correct"
+                    checked={qCorrect === idx}
+                    onChange={() => setQCorrect(idx)}
+                    title="Jadikan kunci jawaban"
+                  />
+                ) : (
+                  <input
+                    type="checkbox"
+                    checked={qCorrectMulti.includes(idx)}
+                    onChange={() =>
+                      setQCorrectMulti((prev) =>
+                        prev.includes(idx)
+                          ? prev.filter((x) => x !== idx)
+                          : [...prev, idx].sort((a, b) => a - b)
+                      )
+                    }
+                    title="Tandai sebagai salah satu kunci jawaban"
+                  />
+                )}
+                <input
+                  className="input"
+                  value={o}
+                  onChange={(e) => {
+                    const next = [...qOptions];
+                    next[idx] = e.target.value;
+                    setQOptions(next);
+                  }}
+                  required={qType === "pilihan_ganda"}
+                />
+              </div>
+            </div>
+          ))}
+          {qType === "pilihan_ganda_kompleks" && (
+            <p className="hint">
+              Centang minimal 2 kunci jawaban. Pilihan boleh lebih dari 4 —
+              kosongkan yang tidak dipakai.
+            </p>
+          )}
+        </>
+      )}
+
+      {qType === "benar_salah" && (
+        <div className="form-row">
+          <label>Pernyataan ini bernilai</label>
+          <div className="btn-row">
+            <button
+              type="button"
+              className={`btn ${qCorrectValue ? "btn-primary" : ""}`}
+              onClick={() => setQCorrectValue(true)}
+            >
+              Benar
+            </button>
+            <button
+              type="button"
+              className={`btn ${!qCorrectValue ? "btn-primary" : ""}`}
+              onClick={() => setQCorrectValue(false)}
+            >
+              Salah
+            </button>
+          </div>
+        </div>
+      )}
+
+      {qType === "isian" && (
+        <>
+          <div className="form-row">
+            <label>Jawaban yang Diharapkan</label>
+            <input
+              className="input"
+              value={qExpected}
+              onChange={(e) => setQExpected(e.target.value)}
+              placeholder="cth. fotosintesis"
+              required
+            />
+          </div>
+          <div className="form-row">
+            <label>Jawaban Lain yang Juga Diterima (opsional, satu per baris)</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={qAlternatives}
+              onChange={(e) => setQAlternatives(e.target.value)}
+            />
+            <p className="hint">
+              Penilaian tidak membedakan huruf besar/kecil dan spasi berlebih.
+            </p>
+          </div>
+        </>
+      )}
+
+      {qType === "uraian" && (
+        <>
+          <div className="form-row">
+            <label>Jawaban Model</label>
+            <textarea
+              className="textarea"
+              rows={3}
+              value={qModel}
+              onChange={(e) => setQModel(e.target.value)}
+              required
+            />
+          </div>
+          <div className="form-row">
+            <label>Panduan Penskoran (opsional)</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={qGuide}
+              onChange={(e) => setQGuide(e.target.value)}
+            />
+            <p className="hint">
+              Uraian dinilai manual oleh guru dan tidak masuk nilai otomatis.
+            </p>
+          </div>
+        </>
+      )}
+
+      <div className="form-inline">
+        <div className="form-row">
+          <label>Bobot Soal</label>
+          <input
+            type="number"
+            min={0.5}
+            step={0.5}
+            className="input"
+            value={qWeight}
+            onChange={(e) => setQWeight(Number(e.target.value) || 1)}
+          />
+        </div>
+        <div className="form-row">
+          <label>Gambar Soal (URL, opsional)</label>
+          <input
+            className="input"
+            value={qImage}
+            onChange={(e) => setQImage(e.target.value)}
+            placeholder="https://…"
+          />
+        </div>
+      </div>
+      <div className="btn-row">
+        <button className="btn btn-primary" type="submit">
+          {editQId ? "Simpan Perubahan" : "Tambah Soal"}
+        </button>
+        {editQId && (
+          <button type="button" className="btn" onClick={resetQForm}>
+            Batal
+          </button>
+        )}
+      </div>
+    </form>
+  );
 
   return (
     <div>
@@ -405,14 +632,18 @@ export default function BankSoalPage() {
           </h3>
           {questions.map((q, i) => {
             const d = rowToDraft(q);
+            const beingEdited = editQId === q.id;
             return (
               <div
                 key={q.id}
                 style={{
-                  border: "1px solid var(--border)",
+                  border: beingEdited
+                    ? "3px solid #ff8a00"
+                    : "1px solid var(--border)",
                   borderRadius: 8,
                   padding: 12,
                   marginBottom: 10,
+                  background: beingEdited ? "#fff7ed" : undefined,
                 }}
               >
                 <strong>
@@ -420,6 +651,11 @@ export default function BankSoalPage() {
                 </strong>{" "}
                 <span className="badge badge-blue">{typeLabel(q.type)}</span>{" "}
                 <span className="badge badge-blue">Bobot {Number(q.weight)}</span>
+                {beingEdited && (
+                  <span className="badge" style={{ background: "#ff8a00", color: "#fff" }}>
+                    Sedang diubah
+                  </span>
+                )}
                 {q.image_url && (
                   <div className="mt">
                     <img
@@ -456,7 +692,7 @@ export default function BankSoalPage() {
                 </p>
                 {selected.editable && (
                   <div className="btn-row">
-                    <button className="btn btn-sm" onClick={() => startEditQ(q)}>
+                    <button className="btn btn-sm" onClick={() => startEditQ(q, i + 1)}>
                       Ubah
                     </button>
                     <button
@@ -467,6 +703,7 @@ export default function BankSoalPage() {
                     </button>
                   </div>
                 )}
+                {beingEdited && questionForm}
               </div>
             );
           })}
@@ -474,203 +711,7 @@ export default function BankSoalPage() {
             <p className="muted">Belum ada soal di paket ini.</p>
           )}
 
-          {selected.editable && (
-            <form onSubmit={saveQuestion} className="mt">
-              <h3>{editQId ? "Ubah Soal" : "Tambah Soal"}</h3>
-              <div className="form-row">
-                <label>Jenis Soal</label>
-                <select
-                  className="input"
-                  value={qType}
-                  onChange={(e) => setQType(e.target.value as QuestionType)}
-                >
-                  {QUESTION_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-row">
-                <label>Pertanyaan</label>
-                <textarea
-                  className="textarea"
-                  rows={3}
-                  value={qText}
-                  onChange={(e) => setQText(e.target.value)}
-                  required
-                />
-              </div>
-
-              {(qType === "pilihan_ganda" || qType === "pilihan_ganda_kompleks") && (
-                <>
-                  {qOptions.map((o, idx) => (
-                    <div key={idx} className="form-row">
-                      <label>
-                        Pilihan {String.fromCharCode(65 + idx)}
-                        {qType === "pilihan_ganda" && idx === qCorrect
-                          ? " (kunci jawaban)"
-                          : ""}
-                        {qType === "pilihan_ganda_kompleks" &&
-                        qCorrectMulti.includes(idx)
-                          ? " (kunci jawaban)"
-                          : ""}
-                      </label>
-                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        {qType === "pilihan_ganda" ? (
-                          <input
-                            type="radio"
-                            name="correct"
-                            checked={qCorrect === idx}
-                            onChange={() => setQCorrect(idx)}
-                            title="Jadikan kunci jawaban"
-                          />
-                        ) : (
-                          <input
-                            type="checkbox"
-                            checked={qCorrectMulti.includes(idx)}
-                            onChange={() =>
-                              setQCorrectMulti((prev) =>
-                                prev.includes(idx)
-                                  ? prev.filter((x) => x !== idx)
-                                  : [...prev, idx].sort((a, b) => a - b)
-                              )
-                            }
-                            title="Tandai sebagai salah satu kunci jawaban"
-                          />
-                        )}
-                        <input
-                          className="input"
-                          value={o}
-                          onChange={(e) => {
-                            const next = [...qOptions];
-                            next[idx] = e.target.value;
-                            setQOptions(next);
-                          }}
-                          required={qType === "pilihan_ganda"}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                  {qType === "pilihan_ganda_kompleks" && (
-                    <p className="hint">
-                      Centang minimal 2 kunci jawaban. Pilihan boleh lebih dari 4 —
-                      kosongkan yang tidak dipakai.
-                    </p>
-                  )}
-                </>
-              )}
-
-              {qType === "benar_salah" && (
-                <div className="form-row">
-                  <label>Pernyataan ini bernilai</label>
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className={`btn ${qCorrectValue ? "btn-primary" : ""}`}
-                      onClick={() => setQCorrectValue(true)}
-                    >
-                      Benar
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn ${!qCorrectValue ? "btn-primary" : ""}`}
-                      onClick={() => setQCorrectValue(false)}
-                    >
-                      Salah
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {qType === "isian" && (
-                <>
-                  <div className="form-row">
-                    <label>Jawaban yang Diharapkan</label>
-                    <input
-                      className="input"
-                      value={qExpected}
-                      onChange={(e) => setQExpected(e.target.value)}
-                      placeholder="cth. fotosintesis"
-                      required
-                    />
-                  </div>
-                  <div className="form-row">
-                    <label>Jawaban Lain yang Juga Diterima (opsional, satu per baris)</label>
-                    <textarea
-                      className="textarea"
-                      rows={2}
-                      value={qAlternatives}
-                      onChange={(e) => setQAlternatives(e.target.value)}
-                    />
-                    <p className="hint">
-                      Penilaian tidak membedakan huruf besar/kecil dan spasi berlebih.
-                    </p>
-                  </div>
-                </>
-              )}
-
-              {qType === "uraian" && (
-                <>
-                  <div className="form-row">
-                    <label>Jawaban Model</label>
-                    <textarea
-                      className="textarea"
-                      rows={3}
-                      value={qModel}
-                      onChange={(e) => setQModel(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="form-row">
-                    <label>Panduan Penskoran (opsional)</label>
-                    <textarea
-                      className="textarea"
-                      rows={2}
-                      value={qGuide}
-                      onChange={(e) => setQGuide(e.target.value)}
-                    />
-                    <p className="hint">
-                      Uraian dinilai manual oleh guru dan tidak masuk nilai otomatis.
-                    </p>
-                  </div>
-                </>
-              )}
-
-              <div className="form-inline">
-                <div className="form-row">
-                  <label>Bobot Soal</label>
-                  <input
-                    type="number"
-                    min={0.5}
-                    step={0.5}
-                    className="input"
-                    value={qWeight}
-                    onChange={(e) => setQWeight(Number(e.target.value) || 1)}
-                  />
-                </div>
-                <div className="form-row">
-                  <label>Gambar Soal (URL, opsional)</label>
-                  <input
-                    className="input"
-                    value={qImage}
-                    onChange={(e) => setQImage(e.target.value)}
-                    placeholder="https://…"
-                  />
-                </div>
-              </div>
-              <div className="btn-row">
-                <button className="btn btn-primary" type="submit">
-                  {editQId ? "Simpan Perubahan" : "Tambah Soal"}
-                </button>
-                {editQId && (
-                  <button type="button" className="btn" onClick={resetQForm}>
-                    Batal
-                  </button>
-                )}
-              </div>
-            </form>
-          )}
+          {selected.editable && !editQId && questionForm}
           {!selected.editable && (
             <p className="hint">
               Paket ini bukan milik Anda (atau paket bersama) — hanya admin yang
