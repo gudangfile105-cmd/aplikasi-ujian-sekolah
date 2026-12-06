@@ -83,12 +83,15 @@ environment `GEMINI_MODEL` di Vercel lebih diutamakan bila ada.
 Panggilan ke Gemini berjalan di server (kunci tidak pernah sampai ke
 browser), dibatasi 40 soal per generate, dan gagal dengan pesan yang bisa
 dibaca bila kunci salah, kuota habis, atau waktu habis. Tiap jenis soal
-diminta dalam panggilan terpisah yang berjalan serentak (paralel), supaya
-40 soal tidak menjadi satu panggilan besar yang kehabisan batas 60 detik
-serverless; bila satu jenis gagal, jenis lain yang berhasil tetap
-dikembalikan beserta catatannya. Untuk Gemini 3.x, `temperature` tidak
-dipakai lagi (diabaikan/ditolak) dan diganti `thinkingLevel: "low"` agar
-model berpikir seminimal mungkin — tercepat untuk soal berpola ketat.
+dipecah jadi potongan kecil (maks. 10 soal, uraian 5) yang diminta dalam
+panggilan terpisah dan berjalan serentak (paralel): satu panggilan besar
+untuk 40 soal membuat model berpikir lama sampai melewati batas 60 detik
+serverless, sedangkan potongan kecil selesai dalam belasan detik; bila
+satu potongan gagal, potongan lain yang berhasil tetap dikembalikan
+beserta catatannya ("sebagian gagal — X dari Y soal berhasil dibuat").
+Untuk Gemini 3.x, `temperature` tidak dipakai lagi (diabaikan/ditolak)
+dan diganti `thinkingLevel: "low"` agar model berpikir seminimal mungkin
+— tercepat untuk soal berpola ketat.
 
 ## Menjalankan lokal
 
@@ -251,10 +254,11 @@ berbeda mendapat perilaku yang sama persis:
 
 ## Kinerja (kenapa menu terasa lambat, dan apa yang diperbaiki)
 
-Fungsi server Vercel berjalan di US (iad1), sedangkan database Neon di
-Singapura — setiap query membayar ±200 md round-trip jaringan. Versi
-lama menumpuk pembayaran itu: tiap halaman menunggu 2–5 panggilan API
-**berurutan**, dan tiap API menunggu 2–7 query **berurutan**. Diperbaiki:
+Fungsi server Vercel berjalan di US (iad1), sedangkan database di
+Singapura (dulu Neon, kini Supabase) — setiap query membayar ±200 md
+round-trip jaringan. Versi lama menumpuk pembayaran itu: tiap halaman
+menunggu 2–5 panggilan API **berurutan**, dan tiap API menunggu 2–7
+query **berurutan**. Diperbaiki:
 
 - **Query paralel di server:** query-query yang independen di
   `/api/dashboard` (6 query), `/api/students`, `/api/schedules`,
@@ -276,4 +280,56 @@ lama menumpuk pembayaran itu: tiap halaman menunggu 2–5 panggilan API
 Catatan jujur: Neon paket gratis mematikan compute setelah 5 menit
 tidak dipakai — buka menu pertama setelah jeda lama tetap butuh
 beberapa detik sampai compute bangun. Itu batasan paket gratis, bukan
-bug aplikasi; klik menu berikutnya sudah cepat.
+bug aplikasi; klik menu berikutnya sudah cepat. (Kini database di
+Supabase, yang hanya jeda setelah 7 hari tidak dipakai.)
+
+## Beban 100+ siswa serentak (diuji 2026-12-06)
+
+Uji beban lokal (PostgreSQL 16 + production build, 150 siswa virtual
+serentak): login, mulai ujian, simpan jawaban 5× per siswa (750
+permintaan), selesai ujian — **150/150 berhasil, 0 gagal, semua nilai
+100**, tidak ada attempt ganda. Latensi lokal (satu instance server):
+login p50 ~1,1 detik, mulai ujian ~0,5 detik, simpan jawaban ~0,45
+detik, selesai ~0,3 detik. Di Vercel latensi antrean lebih kecil
+karena instance bertambah mengikuti beban, tetapi tiap query masih
+membayar round-trip ke database (lihat region di bawah).
+
+Yang diperbaiki agar tahan beban:
+
+- **Login siswa tidak lagi menahan koneksi saat hash kata sandi.**
+  Akun internal siswa dibuat dengan bcrypt cost 10 *di dalam*
+  transaksi login — 150 siswa yang masuk pertama kali berarti 150
+  hash × ±150 md sambil memegang koneksi pool, sampai 71 dari 150
+  login kehabisan waktu antrean (terbukti di uji beban). Kini akun
+  internal memakai hash cost 4 (kata sandinya acak 192-bit yang tak
+  pernah diketik manusia) yang dihitung **sebelum** transaksi,
+  jadi tidak pernah menahan koneksi. Kata sandi admin/guru tetap
+  cost 10.
+- **Pool koneksi** (`src/lib/db.ts`): max 10 per instance,
+  `idleTimeoutMillis` 10 detik, `connectionTimeoutMillis` 10 detik
+  (gagal cepat, bukan menggantung sampai 60 detik).
+- **Autentikasi satu query:** `getSessionUser` dulu 2 query berurutan
+  (sesi + data siswa); kini satu query dengan `LEFT JOIN students`.
+- **Indeks baru** `idx_students_user_id ON students (user_id)`
+  (`db/schema.sql`) — dipakai di setiap permintaan siswa.
+
+Syarat di sisi layanan (wajib, bukan kode):
+
+1. **`DATABASE_URL` wajib memakai Supavisor mode TRANSAKSI
+   (port 6543), bukan mode sesi (port 5432).** Paket gratis Supabase
+   membatasi mode sesi hanya 15 klien — siswa ke-16 sudah ditolak
+   saat ujian serentak. Mode transaksi mengizinkan 200 klien.
+   Cara ganti: Supabase Dashboard → Connect → Transaction pooler →
+   salin string-nya → Vercel → Environment Variables → edit
+   `DATABASE_URL` → Redeploy. Aplikasi sudah cocok dengan mode
+   transaksi: semua query memakai parameter tanpa nama (tanpa
+   prepared statement bernama, tanpa `SET`, tanpa `LISTEN`/temp
+   table).
+2. **Region database sedekat mungkin dengan Vercel (US East,
+   N. Virginia).** Selama database di Singapura, tiap permintaan
+   membayar ±200 md per query berurutan — pada 150 siswa serentak
+   latensi terasa. Pindah region tidak mengubah kode.
+3. Batas paket gratis yang tetap berlaku: Vercel Hobby 1 juta
+   pemanggilan fungsi/bulan (satu ujian 150 siswa memakai ±15 ribu),
+   Supabase gratis 200 koneksi pooler + 500 MB. Di atas ~200 siswa
+   serentak, perlu paket berbayar.

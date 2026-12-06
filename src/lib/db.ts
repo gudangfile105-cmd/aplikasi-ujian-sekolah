@@ -16,9 +16,30 @@ export function getPool(): Pool {
         process.env.PGSSL === "false"
           ? false
           : { rejectUnauthorized: false },
-      // 10 koneksi: cukup untuk batch query paralel (mis. dashboard),
-      // jauh di bawah batas Neon (112 koneksi pada compute 0,25 CU).
+      // Skala 100+ siswa serentak: satu instance serverless hanya
+      // membuka koneksi sebanyak yang benar-benar dipakai, dan batas
+      // Supavisor mode transaksi (port 6543) di paket gratis adalah
+      // 200 klien. Total koneksi yang terbuka kira-kira sama dengan
+      // jumlah permintaan yang sedang berjalan (tiap permintaan
+      // memegang maksimal 1 koneksi dalam satu waktu, kecuali batch
+      // dashboard yang memakai 6) — 150 siswa serentak berarti
+      // ~150-170 koneksi, masih di bawah 200. max 10 per instance
+      // memberi ruang antrean yang cukup saat satu instance menerima
+      // banyak permintaan bersamaan; max yang lebih kecil membuat
+      // antrean menumpuk (terbukti di uji beban: max 5 membuat login
+      // 150 siswa mengantre ~1 detik).
+      // PENTING: DATABASE_URL wajib memakai string Supavisor mode
+      // TRANSAKSI (port 6543), bukan mode sesi (port 5432) yang
+      // dibatasi hanya 15 klien di paket gratis — 16 siswa serentak
+      // saja sudah ditolak di mode sesi.
       max: 10,
+      // Lepas koneksi menganggur dengan cepat supaya slot pooler
+      // kembali tersedia untuk instance lain.
+      idleTimeoutMillis: 10_000,
+      // Jangan menunggu koneksi selamanya bila pool penuh — gagal
+      // cepat (10 detik) daripada menggantung sampai Vercel mematikan
+      // fungsi di 60 detik.
+      connectionTimeoutMillis: 10_000,
     });
   }
   return pool;

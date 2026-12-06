@@ -23,6 +23,18 @@ export async function hashPassword(pw: string): Promise<string> {
   return bcrypt.hash(pw, 10);
 }
 
+/**
+ * Hash untuk akun internal siswa (dibuat otomatis saat login nama+kelas).
+ * Kata sandinya acak 192-bit yang tidak pernah diketik manusia dan tidak
+ * pernah ditampilkan — tidak ada yang bisa menebaknya — jadi cost 4 sudah
+ * cukup, dan jauh lebih cepat (~4ms vs ~150ms) saat 100+ siswa masuk
+ * bersamaan untuk pertama kali. Kata sandi manusia (admin/guru) tetap
+ * memakai hashPassword cost 10.
+ */
+export async function hashInternalPassword(pw: string): Promise<string> {
+  return bcrypt.hash(pw, 4);
+}
+
 export async function verifyPassword(
   pw: string,
   hash: string
@@ -58,22 +70,31 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     username: string;
     role: Role;
     locked: boolean;
+    student_id: number | null;
+    rombel: string | null;
   }>(
-    `SELECT u.id, u.name, u.username, u.role, u.locked
+    // Satu query saja (bukan dua berurutan): LEFT JOIN students supaya
+    // setiap permintaan terautentikasi siswa hemat satu round-trip DB —
+    // pada 150 siswa serentak, satu round-trip yang dihemat terasa.
+    `SELECT u.id, u.name, u.username, u.role, u.locked,
+            st.id AS student_id, st.rombel
      FROM sessions s JOIN users u ON u.id = s.user_id
+     LEFT JOIN students st ON st.user_id = u.id
      WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
     [hashToken(token)]
   );
   const u = res.rows[0];
   if (!u) return null;
-  const user: SessionUser = { ...u };
+  const user: SessionUser = {
+    id: u.id,
+    name: u.name,
+    username: u.username,
+    role: u.role,
+    locked: u.locked,
+  };
   if (u.role === "siswa") {
-    const s = await query<{ id: number; rombel: string }>(
-      `SELECT id, rombel FROM students WHERE user_id = $1`,
-      [u.id]
-    );
-    user.studentId = s.rows[0]?.id ?? null;
-    user.rombel = s.rows[0]?.rombel ?? null;
+    user.studentId = u.student_id;
+    user.rombel = u.rombel;
   }
   if (u.role === "guru") {
     const c = await query<{ class_name: string }>(

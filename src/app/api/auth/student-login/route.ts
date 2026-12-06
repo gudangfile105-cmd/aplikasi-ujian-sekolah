@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { query, withTx } from "@/lib/db";
-import { createSession, sessionCookie, hashPassword } from "@/lib/auth";
+import { createSession, sessionCookie, hashInternalPassword } from "@/lib/auth";
 import {
   normalizeStudentName,
   resolveRombel,
@@ -52,6 +52,17 @@ export async function POST(req: Request) {
       known.rows.map((r) => r.rombel)
     );
 
+    // Hash akun internal dihitung DI LUAR transaksi: bcrypt cost 10
+    // menahan koneksi pool ~150ms — saat 150 siswa masuk bersamaan,
+    // 150 hash berurutan membuat antrean koneksi menumpuk sampai
+    // timeout. Akun internal memakai hashInternalPassword (cost 4,
+    // ~4ms; kata sandinya acak 192-bit yang tak pernah diketik).
+    // Dihitung sebelum transaksi supaya tidak pernah menahan koneksi.
+    const internalUsername = `siswa-${randomBytes(6).toString("hex")}`;
+    const internalPasswordHash = await hashInternalPassword(
+      randomBytes(24).toString("hex")
+    );
+
     const { studentId, userId } = await withTx(async (client) => {
       // 1) Upsert atomik: pemenang INSERT, yang kalah mendapat 0 baris
       //    (INSERT yang berkonflik menunggu transaksi pemenang selesai).
@@ -83,12 +94,10 @@ export async function POST(req: Request) {
       );
       let userId = cur.rows[0]?.user_id ?? null;
       if (!userId) {
-        const username = `siswa-${randomBytes(6).toString("hex")}`;
-        const password = randomBytes(24).toString("hex");
         const u = await client.query<{ id: number }>(
           `INSERT INTO users (name, username, password_hash, role)
            VALUES ($1, $2, $3, 'siswa') RETURNING id`,
-          [name, username, await hashPassword(password)]
+          [name, internalUsername, internalPasswordHash]
         );
         userId = u.rows[0].id;
         await client.query(

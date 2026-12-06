@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_students_rombel ON students (rombel);
+CREATE INDEX IF NOT EXISTS idx_students_user_id ON students (user_id);
 CREATE INDEX IF NOT EXISTS idx_teacher_classes_user ON teacher_classes (user_id);
 CREATE INDEX IF NOT EXISTS idx_packages_owner ON packages (owner_id);
 CREATE INDEX IF NOT EXISTS idx_questions_package ON questions (package_id);

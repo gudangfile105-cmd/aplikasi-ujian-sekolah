@@ -395,12 +395,42 @@ function singleTypeCounts(type: QuestionType, n: number): GenerateCounts {
 }
 
 /**
+ * Ukuran maksimal satu panggilan Gemini per jenis soal.
+ * Satu panggilan yang meminta 20 soal sekaligus membuat model berpikir
+ * dan menulis lama (3.000–4.000 token keluaran) sampai melewati batas
+ * 55 detik — dan karena semua jenis dipanggil serentak, satu jenis yang
+ * lambat menggagalkan seluruh batch dengan pesan timeout. Dipecah jadi
+ * potongan kecil yang berjalan bersamaan: tiap potongan selesai dalam
+ * belasan detik, dan bila satu potongan gagal, potongan lain tetap
+ * kembali beserta catatannya.
+ */
+const CHUNK_SIZE: Record<QuestionType, number> = {
+  pilihan_ganda: 10,
+  pilihan_ganda_kompleks: 10,
+  benar_salah: 10,
+  isian: 10,
+  uraian: 5, // jawaban uraian lebih panjang, potongannya lebih kecil
+};
+
+function splitCount(n: number, size: number): number[] {
+  const out: number[] = [];
+  let rest = n;
+  while (rest > 0) {
+    const take = Math.min(size, rest);
+    out.push(take);
+    rest -= take;
+  }
+  return out;
+}
+
+/**
  * Panggil Gemini dan kembalikan draf soal tervalidasi.
- * Tiap jenis soal dipanggil terpisah dan serentak: satu panggilan besar
- * untuk 40 soal membuat model berpikir lama sampai melewati batas 60 detik
- * serverless; lima panggilan kecil yang berjalan bersamaan selesai dalam
- * waktu satu panggilan kecil. Bila satu jenis gagal, jenis lain yang
- * berhasil tetap dikembalikan beserta catatannya.
+ * Tiap jenis soal dipecah jadi potongan kecil (maks. 10 soal, uraian 5)
+ * yang dipanggil serentak: satu panggilan besar untuk 40 soal membuat
+ * model berpikir lama sampai melewati batas 60 detik serverless, dan
+ * satu jenis yang lambat menggagalkan seluruh batch. Potongan kecil
+ * selesai dalam belasan detik. Bila satu potongan gagal, potongan lain
+ * yang berhasil tetap dikembalikan beserta catatannya.
  * fetchFn dapat diganti (untuk pengujian) — default fetch global.
  */
 export async function generateDraftQuestions(
@@ -409,13 +439,20 @@ export async function generateDraftQuestions(
 ): Promise<GenerateResult> {
   const fetchFn = opts.fetchFn ?? fetch;
   const model = opts.model ?? (await resolveGeminiModel(opts.queryFn));
-  const jobs = TYPE_ORDER.filter((t) => input.counts[t] > 0).map((type) => ({
-    type,
-    promise: callGeminiOnce(
-      { ...input, counts: singleTypeCounts(type, input.counts[type]) },
-      { apiKey: opts.apiKey, model, fetchFn }
-    ),
-  }));
+  const jobs: { type: QuestionType; promise: Promise<GenerateResult> }[] = [];
+  for (const type of TYPE_ORDER) {
+    const n = input.counts[type];
+    if (n <= 0) continue;
+    for (const chunk of splitCount(n, CHUNK_SIZE[type])) {
+      jobs.push({
+        type,
+        promise: callGeminiOnce(
+          { ...input, counts: singleTypeCounts(type, chunk) },
+          { apiKey: opts.apiKey, model, fetchFn }
+        ),
+      });
+    }
+  }
   if (jobs.length === 0) {
     throw new Error("Pilih minimal 1 soal untuk dibuat.");
   }
@@ -423,21 +460,43 @@ export async function generateDraftQuestions(
   const drafts: DraftQuestion[] = [];
   let rejected = 0;
   const rejectedErrors: string[] = [];
-  const warnings: string[] = [];
   const failures: Error[] = [];
+  // Per jenis: berapa soal diminta, berapa yang berhasil, error pertama.
+  const perType = new Map<
+    QuestionType,
+    { requested: number; got: number; firstError: Error | null }
+  >();
+  for (const type of TYPE_ORDER) {
+    if (input.counts[type] > 0) {
+      perType.set(type, { requested: input.counts[type], got: 0, firstError: null });
+    }
+  }
   settled.forEach((s, i) => {
     const type = jobs[i].type;
+    const stat = perType.get(type)!;
     if (s.status === "fulfilled") {
       drafts.push(...s.value.drafts);
+      stat.got += s.value.drafts.length;
       rejected += s.value.rejected;
       rejectedErrors.push(...s.value.rejectedErrors);
     } else {
       const err =
         s.reason instanceof Error ? s.reason : new Error("Gagal membuat soal.");
       failures.push(err);
-      warnings.push(`${typeLabel(type)}: ${err.message}`);
+      if (!stat.firstError) stat.firstError = err;
     }
   });
+  const warnings: string[] = [];
+  for (const [type, stat] of perType) {
+    if (!stat.firstError) continue;
+    if (stat.got === 0) {
+      warnings.push(`${typeLabel(type)}: ${stat.firstError.message}`);
+    } else {
+      warnings.push(
+        `${typeLabel(type)}: sebagian gagal — ${stat.got} dari ${stat.requested} soal berhasil dibuat. Coba lagi untuk sisanya.`
+      );
+    }
+  }
   if (drafts.length === 0 && failures.length > 0) {
     throw failures[0];
   }
