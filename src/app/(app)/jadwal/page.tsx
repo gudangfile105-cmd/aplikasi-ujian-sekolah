@@ -38,10 +38,13 @@ export default function JadwalPage() {
 
   async function load() {
     try {
-      const d = await api<{ schedules: Schedule[]; packages: Pkg[] }>("/api/schedules");
+      // Kedua panggilan independen — kirim serentak, bukan berurutan.
+      const [d, s] = await Promise.all([
+        api<{ schedules: Schedule[]; packages: Pkg[] }>("/api/schedules"),
+        api<{ classes: string[] }>("/api/students"),
+      ]);
       setSchedules(d.schedules);
       setPackages(d.packages);
-      const s = await api<{ classes: string[] }>("/api/students");
       setClasses(s.classes);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal memuat jadwal.");

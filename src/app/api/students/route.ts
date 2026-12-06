@@ -13,23 +13,27 @@ export async function GET() {
   const me = await requireUser(["admin", "guru"]);
   if (me instanceof Response) return me;
   const classes = await visibleClasses(me);
-  const r = await query<{
-    id: number;
-    name: string;
-    nis: string;
-    rombel: string;
-    room: string | null;
-    locked: boolean;
-  }>(
-    me.role === "admin"
-      ? `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
-         FROM students s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.rombel, s.name`
-      : `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
-         FROM students s LEFT JOIN users u ON u.id = s.user_id
-         WHERE s.rombel = ANY($1) ORDER BY s.rombel, s.name`,
-    me.role === "admin" ? [] : [classes]
-  );
-  return NextResponse.json({ students: r.rows, classes: await allClasses() });
+  // Daftar siswa + daftar semua kelas independen — jalankan serentak.
+  const [r, all] = await Promise.all([
+    query<{
+      id: number;
+      name: string;
+      nis: string;
+      rombel: string;
+      room: string | null;
+      locked: boolean;
+    }>(
+      me.role === "admin"
+        ? `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
+           FROM students s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.rombel, s.name`
+        : `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
+           FROM students s LEFT JOIN users u ON u.id = s.user_id
+           WHERE s.rombel = ANY($1) ORDER BY s.rombel, s.name`,
+      me.role === "admin" ? [] : [classes]
+    ),
+    allClasses(),
+  ]);
+  return NextResponse.json({ students: r.rows, classes: all });
 }
 
 export async function POST(req: Request) {

@@ -10,70 +10,75 @@ export async function GET() {
   if (me instanceof Response) return me;
   const classes = await visibleClasses(me);
 
-  const students = await query<{ n: string }>(
-    me.role === "admin"
-      ? `SELECT COUNT(*)::int AS n FROM students`
-      : `SELECT COUNT(*)::int AS n FROM students WHERE rombel = ANY($1)`,
-    me.role === "admin" ? [] : [classes]
-  );
-
-  const pkgs = await query<{ owner_id: number | null }>(
-    `SELECT owner_id FROM packages`
-  );
+  // Semua hitungan independen — jalankan serentak, bukan satu per satu.
+  // Tiap query dari Vercel (US) ke Neon (Singapura) membayar ~200 md
+  // round-trip; berurutan, 6 query = >1 detik hanya untuk jaringan.
+  const [students, pkgs, schedules, finished, recent, school] =
+    await Promise.all([
+      query<{ n: string }>(
+        me.role === "admin"
+          ? `SELECT COUNT(*)::int AS n FROM students`
+          : `SELECT COUNT(*)::int AS n FROM students WHERE rombel = ANY($1)`,
+        me.role === "admin" ? [] : [classes]
+      ),
+      query<{ owner_id: number | null }>(
+        `SELECT owner_id FROM packages`
+      ),
+      query<{ n: string }>(
+        me.role === "admin"
+          ? `SELECT COUNT(*)::int AS n FROM schedules`
+          : me.role === "guru"
+            ? `SELECT COUNT(*)::int AS n FROM schedules WHERE rombel = ANY($1)`
+            : `SELECT COUNT(*)::int AS n FROM schedules WHERE rombel = $1 AND status = 'active'`,
+        me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.rombel]
+      ),
+      query<{ n: string; avg: string | null }>(
+        me.role === "admin"
+          ? `SELECT COUNT(*)::int AS n, AVG(score)::numeric(10,2) AS avg FROM attempts WHERE status = 'finished'`
+          : me.role === "guru"
+            ? `SELECT COUNT(*)::int AS n, AVG(a.score)::numeric(10,2) AS avg
+               FROM attempts a JOIN students s ON s.id = a.student_id
+               WHERE a.status = 'finished' AND s.rombel = ANY($1)`
+            : `SELECT COUNT(*)::int AS n, AVG(a.score)::numeric(10,2) AS avg
+               FROM attempts a JOIN students s ON s.id = a.student_id
+               WHERE a.status = 'finished' AND s.id = $1`,
+        me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.studentId]
+      ),
+      query<{
+        id: number;
+        student_name: string;
+        rombel: string;
+        schedule_title: string;
+        status: string;
+        score: number | null;
+        started_at: string;
+      }>(
+        me.role === "admin"
+          ? `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
+                  a.status, a.score, a.started_at
+             FROM attempts a JOIN students s ON s.id = a.student_id
+             JOIN schedules sc ON sc.id = a.schedule_id
+             ORDER BY a.started_at DESC LIMIT 8`
+          : me.role === "guru"
+            ? `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
+                    a.status, a.score, a.started_at
+               FROM attempts a JOIN students s ON s.id = a.student_id
+               JOIN schedules sc ON sc.id = a.schedule_id
+               WHERE s.rombel = ANY($1)
+               ORDER BY a.started_at DESC LIMIT 8`
+            : `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
+                    a.status, a.score, a.started_at
+               FROM attempts a JOIN students s ON s.id = a.student_id
+               JOIN schedules sc ON sc.id = a.schedule_id
+               WHERE s.id = $1
+               ORDER BY a.started_at DESC LIMIT 8`,
+        me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.studentId]
+      ),
+      query<{ value: string }>(
+        `SELECT value FROM settings WHERE key = 'school_name'`
+      ),
+    ]);
   const packageCount = pkgs.rows.filter((p) => canSeePackage(me, p)).length;
-
-  const schedules = await query<{ n: string }>(
-    me.role === "admin"
-      ? `SELECT COUNT(*)::int AS n FROM schedules`
-      : me.role === "guru"
-        ? `SELECT COUNT(*)::int AS n FROM schedules WHERE rombel = ANY($1)`
-        : `SELECT COUNT(*)::int AS n FROM schedules WHERE rombel = $1 AND status = 'active'`,
-    me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.rombel]
-  );
-
-  const finished = await query<{ n: string; avg: string | null }>(
-    me.role === "admin"
-      ? `SELECT COUNT(*)::int AS n, AVG(score)::numeric(10,2) AS avg FROM attempts WHERE status = 'finished'`
-      : me.role === "guru"
-        ? `SELECT COUNT(*)::int AS n, AVG(a.score)::numeric(10,2) AS avg
-           FROM attempts a JOIN students s ON s.id = a.student_id
-           WHERE a.status = 'finished' AND s.rombel = ANY($1)`
-        : `SELECT COUNT(*)::int AS n, AVG(a.score)::numeric(10,2) AS avg
-           FROM attempts a JOIN students s ON s.id = a.student_id
-           WHERE a.status = 'finished' AND s.id = $1`,
-    me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.studentId]
-  );
-
-  const recent = await query<{
-    id: number;
-    student_name: string;
-    rombel: string;
-    schedule_title: string;
-    status: string;
-    score: number | null;
-    started_at: string;
-  }>(
-    me.role === "admin"
-      ? `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
-              a.status, a.score, a.started_at
-         FROM attempts a JOIN students s ON s.id = a.student_id
-         JOIN schedules sc ON sc.id = a.schedule_id
-         ORDER BY a.started_at DESC LIMIT 8`
-      : me.role === "guru"
-        ? `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
-                a.status, a.score, a.started_at
-           FROM attempts a JOIN students s ON s.id = a.student_id
-           JOIN schedules sc ON sc.id = a.schedule_id
-           WHERE s.rombel = ANY($1)
-           ORDER BY a.started_at DESC LIMIT 8`
-        : `SELECT a.id, s.name AS student_name, s.rombel, sc.title AS schedule_title,
-                a.status, a.score, a.started_at
-           FROM attempts a JOIN students s ON s.id = a.student_id
-           JOIN schedules sc ON sc.id = a.schedule_id
-           WHERE s.id = $1
-           ORDER BY a.started_at DESC LIMIT 8`,
-    me.role === "admin" ? [] : me.role === "guru" ? [classes] : [me.studentId]
-  );
 
   return NextResponse.json({
     studentCount: Number(students.rows[0]?.n ?? 0),
@@ -83,5 +88,7 @@ export async function GET() {
     avgScore: finished.rows[0]?.avg ? Number(finished.rows[0].avg) : null,
     recentAttempts: recent.rows,
     classes,
+    role: me.role,
+    schoolName: school.rows[0]?.value ?? "",
   });
 }

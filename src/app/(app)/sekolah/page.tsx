@@ -62,9 +62,20 @@ export default function SekolahPage() {
 
   async function load() {
     try {
-      const me = await api<{ user: { role: string } }>("/api/me");
+      // Kelima panggilan independen — kirim serentak. Berurutan, tiap
+      // panggilan membayar satu round-trip server (Vercel US → Neon
+      // Singapura, ~200 md) + cold start function; 5× berurutan terasa
+      // seperti aplikasi "berat" di setiap buka menu.
+      const [me, s, u, t, st] = await Promise.all([
+        api<{ user: { role: string } }>("/api/me"),
+        api<{ settings: Record<string, string> }>("/api/settings"),
+        api<{ users: StaffUser[] }>("/api/users"),
+        api<{ teachers: TeacherAssign[]; allClasses: string[] }>(
+          "/api/teacher-classes"
+        ),
+        api<{ classes: string[] }>("/api/students"),
+      ]);
       setIsAdmin(me.user.role === "admin");
-      const s = await api<{ settings: Record<string, string> }>("/api/settings");
       setSettings({
         school_name: s.settings.school_name ?? "",
         school_address: s.settings.school_address ?? "",
@@ -74,14 +85,9 @@ export default function SekolahPage() {
       setAiKeyConfigured(s.settings.gemini_api_key_configured === "true");
       setAiModel(s.settings.gemini_model ?? "");
       setAiKey("");
-      const u = await api<{ users: StaffUser[] }>("/api/users");
       setUsers(u.users);
-      const t = await api<{ teachers: TeacherAssign[]; allClasses: string[] }>(
-        "/api/teacher-classes"
-      );
       setTeachers(t.teachers);
       setAllClasses(t.allClasses);
-      const st = await api<{ classes: string[] }>("/api/students");
       setAllClasses((prev) => [...new Set([...prev, ...st.classes])].sort());
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal memuat data.");

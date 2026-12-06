@@ -24,6 +24,31 @@ const ROLE_LABEL: Record<string, string> = {
   siswa: "Siswa",
 };
 
+// Sesi user disimpan di sessionStorage (per tab, hilang saat tab
+// ditutup) supaya shell bisa tampil langsung tanpa menunggu /api/me
+// di setiap muat ulang penuh. Isinya hanya nama/peran/kelas —
+// keamanan tetap di cookie sesi httpOnly, dan /api/me selalu
+// divalidasi ulang di latar belakang.
+const USER_CACHE_KEY = "cbt_user";
+
+function readCachedUser(): SessionUser | null {
+  try {
+    const raw = sessionStorage.getItem(USER_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as SessionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheUser(u: SessionUser | null) {
+  try {
+    if (u) sessionStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+    else sessionStorage.removeItem(USER_CACHE_KEY);
+  } catch {
+    // Penyimpanan penuh/diblokir — abaikan, aplikasi tetap jalan.
+  }
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,15 +56,29 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
+    // Tampilkan shell langsung dari cache (kalau ada) supaya halaman
+    // tidak tertahan di layar "Memuat…" pada setiap muat ulang penuh,
+    // lalu validasi ulang sesi di latar belakang. Sesi tetap dicek ke
+    // server setiap kali — cache ini hanya mempercepat tampilan awal.
+    const cached = readCachedUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    }
     api<{ user: SessionUser }>("/api/me")
       .then((d) => {
         setUser(d.user);
+        cacheUser(d.user);
         setLoading(false);
       })
-      .catch(() => router.push("/login"));
+      .catch(() => {
+        cacheUser(null);
+        router.push("/login");
+      });
   }, [router]);
 
   async function logout() {
+    cacheUser(null);
     await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     router.push("/login");
     router.refresh();

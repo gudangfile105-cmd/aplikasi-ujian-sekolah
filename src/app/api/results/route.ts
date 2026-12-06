@@ -12,7 +12,8 @@ export async function GET(req: Request) {
   const classes = await visibleClasses(me);
   const packageId = new URL(req.url).searchParams.get("packageId");
 
-  const results = await query<{
+  // Hasil + daftar paket independen — jalankan serentak.
+  const resultsP = query<{
     id: number;
     student_name: string;
     nis: string;
@@ -47,9 +48,10 @@ export async function GET(req: Request) {
   );
 
   // Paket yang terlihat (untuk pemilih analisis butir soal).
-  const pkgs = await query<{ id: number; title: string; owner_id: number | null }>(
+  const pkgsP = query<{ id: number; title: string; owner_id: number | null }>(
     `SELECT id, title, owner_id FROM packages ORDER BY title`
   );
+  const [results, pkgs] = await Promise.all([resultsP, pkgsP]);
   const visiblePackages = pkgs.rows.filter((p) => canSeePackage(me, p));
 
   let analysis = null;

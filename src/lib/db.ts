@@ -16,7 +16,9 @@ export function getPool(): Pool {
         process.env.PGSSL === "false"
           ? false
           : { rejectUnauthorized: false },
-      max: 5,
+      // 10 koneksi: cukup untuk batch query paralel (mis. dashboard),
+      // jauh di bawah batas Neon (112 koneksi pada compute 0,25 CU).
+      max: 10,
     });
   }
   return pool;

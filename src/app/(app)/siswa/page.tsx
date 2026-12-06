@@ -37,12 +37,15 @@ export default function SiswaPage() {
 
   async function load() {
     try {
-      const me = await api<{ user: { role: string } }>("/api/me");
+      // Ketiga panggilan independen — kirim serentak, bukan berurutan.
+      const [me, s, j] = await Promise.all([
+        api<{ user: { role: string } }>("/api/me"),
+        api<{ students: Student[]; classes: string[] }>("/api/students"),
+        api<{ schedules: Schedule[] }>("/api/schedules"),
+      ]);
       setIsAdmin(me.user.role === "admin");
-      const s = await api<{ students: Student[]; classes: string[] }>("/api/students");
       setStudents(s.students);
       setClasses(s.classes);
-      const j = await api<{ schedules: Schedule[] }>("/api/schedules");
       setSchedules(j.schedules);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal memuat data.");

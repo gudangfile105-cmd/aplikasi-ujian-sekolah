@@ -10,7 +10,10 @@ export async function GET() {
   const me = await requireUser(["admin", "guru"]);
   if (me instanceof Response) return me;
   const classes = await visibleClasses(me);
-  const attempts = await query<{
+  // Daftar attempt + log pelanggaran independen — jalankan serentak.
+  // (Dipanggil tiap 10 detik oleh halaman monitoring, jadi penghematan
+  // di sini terasa di setiap refresh otomatis.)
+  const attemptsP = query<{
     id: number;
     student_id: number;
     student_name: string;
@@ -51,7 +54,7 @@ export async function GET() {
     me.role === "admin" ? [] : [classes]
   );
 
-  const logs = await query<{
+  const logsP = query<{
     id: number;
     attempt_id: number;
     student_name: string;
@@ -74,6 +77,8 @@ export async function GET() {
          ORDER BY v.created_at DESC LIMIT 50`,
     me.role === "admin" ? [] : [classes]
   );
+
+  const [attempts, logs] = await Promise.all([attemptsP, logsP]);
 
   const rows = attempts.rows.map((a) => ({
     ...a,

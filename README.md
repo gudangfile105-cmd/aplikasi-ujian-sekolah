@@ -221,10 +221,14 @@ Aplikasi ini dirancang supaya guru dan siswa di perangkat dan jaringan yang
 berbeda mendapat perilaku yang sama persis:
 
 - **Semua state bersama ada di Postgres** — sesi login, jawaban ujian,
-  progres, pelanggaran, dan token. Tidak ada state di memori server,
-  localStorage, atau sessionStorage. Satu siswa yang pindah perangkat
-  melanjutkan attempt yang sama; dua siswa tidak pernah saling melihat
-  jawaban atau nilai.
+  progres, pelanggaran, dan token. Tidak ada state bersama di memori
+  server atau localStorage. Satu siswa yang pindah perangkat melanjutkan
+  attempt yang sama; dua siswa tidak pernah saling melihat jawaban atau
+  nilai. (Pengecualian: sessionStorage hanya menyimpan *salinan* data
+  tampil user yang sedang login — nama/peran/kelas — supaya shell
+  aplikasi langsung tampil tanpa menunggu server; salinan ini divalidasi
+  ulang ke server di setiap muat halaman, dan keamanan tetap di cookie
+  sesi httpOnly.)
 - **Sesi login** disimpan di tabel `sessions` (bukan di cookie saja) dengan
   cookie `httpOnly`, `SameSite=Lax`, dan `Secure` di production. Setiap
   perangkat punya cookie sendiri dan login sendiri; mengunci satu akun
@@ -244,3 +248,32 @@ berbeda mendapat perilaku yang sama persis:
 - **Jawaban terakhir tidak hilang:** sebelum ujian dikirim, aplikasi
   memastikan simpanan otomatis terakhir sudah sampai ke server dulu baru
   nilai dihitung.
+
+## Kinerja (kenapa menu terasa lambat, dan apa yang diperbaiki)
+
+Fungsi server Vercel berjalan di US (iad1), sedangkan database Neon di
+Singapura — setiap query membayar ±200 md round-trip jaringan. Versi
+lama menumpuk pembayaran itu: tiap halaman menunggu 2–5 panggilan API
+**berurutan**, dan tiap API menunggu 2–7 query **berurutan**. Diperbaiki:
+
+- **Query paralel di server:** query-query yang independen di
+  `/api/dashboard` (6 query), `/api/students`, `/api/schedules`,
+  `/api/monitoring`, dan `/api/results` kini dikirim serentak dengan
+  `Promise.all`, jadi satu halaman membayar ±1 round-trip, bukan 5–7.
+  Pool koneksi dinaikkan 5 → 10 (`src/lib/db.ts`) supaya batch paralel
+  tidak antre.
+- **Panggilan paralel di browser:** halaman Data Sekolah (5 panggilan),
+  Data Siswa (3), dan Jadwal (2) kini memuat datanya serentak.
+  Dashboard hanya 1 panggilan (`/api/settings` yang terpisah sudah
+  dilipat ke `/api/dashboard`, yang juga mengembalikan nama sekolah
+  dan peran user).
+- **Shell langsung tampil:** AppShell menyimpan salinan data user di
+  sessionStorage (per tab) dan menampilkannya langsung saat muat ulang
+  penuh, sambil memvalidasi sesi di latar belakang. Ada juga
+  `src/app/(app)/loading.tsx` supaya klik menu langsung memberi
+  umpan balik, bukan halaman lama yang terlihat beku.
+
+Catatan jujur: Neon paket gratis mematikan compute setelah 5 menit
+tidak dipakai — buka menu pertama setelah jeda lama tetap butuh
+beberapa detik sampai compute bangun. Itu batasan paket gratis, bukan
+bug aplikasi; klik menu berikutnya sudah cepat.

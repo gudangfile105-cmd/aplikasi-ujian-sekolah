@@ -11,26 +11,32 @@ export async function GET() {
   const me = await requireUser();
   if (me instanceof Response) return me;
   const classes = await visibleClasses(me);
-  const r = await query<{
-    id: number;
-    package_id: number;
-    package_title: string;
-    package_owner_id: number | null;
-    title: string;
-    rombel: string;
-    token: string;
-    duration_minutes: number;
-    starts_at: string | null;
-    ends_at: string | null;
-    status: string;
-    created_at: string;
-  }>(
-    `SELECT sc.id, sc.package_id, p.title AS package_title, p.owner_id AS package_owner_id,
-            sc.title, sc.rombel, sc.token, sc.duration_minutes, sc.starts_at, sc.ends_at,
-            sc.status, sc.created_at
-     FROM schedules sc JOIN packages p ON p.id = sc.package_id
-     ORDER BY sc.created_at DESC`
-  );
+  // Jadwal + daftar paket independen — jalankan serentak.
+  const [r, pkgs] = await Promise.all([
+    query<{
+      id: number;
+      package_id: number;
+      package_title: string;
+      package_owner_id: number | null;
+      title: string;
+      rombel: string;
+      token: string;
+      duration_minutes: number;
+      starts_at: string | null;
+      ends_at: string | null;
+      status: string;
+      created_at: string;
+    }>(
+      `SELECT sc.id, sc.package_id, p.title AS package_title, p.owner_id AS package_owner_id,
+              sc.title, sc.rombel, sc.token, sc.duration_minutes, sc.starts_at, sc.ends_at,
+              sc.status, sc.created_at
+       FROM schedules sc JOIN packages p ON p.id = sc.package_id
+       ORDER BY sc.created_at DESC`
+    ),
+    query<{ id: number; title: string; owner_id: number | null }>(
+      `SELECT id, title, owner_id FROM packages ORDER BY title`
+    ),
+  ]);
   let rows = r.rows;
   if (me.role === "guru") {
     rows = rows.filter(
@@ -41,9 +47,6 @@ export async function GET() {
     rows = rows.filter((s) => s.rombel === me.rombel && s.status === "active");
   }
   // Paket yang terlihat (untuk pemilih paket di form jadwal).
-  const pkgs = await query<{ id: number; title: string; owner_id: number | null }>(
-    `SELECT id, title, owner_id FROM packages ORDER BY title`
-  );
   const visiblePackages = pkgs.rows.filter((p) => canSeePackage(me, p));
   return NextResponse.json({ schedules: rows, packages: visiblePackages });
 }

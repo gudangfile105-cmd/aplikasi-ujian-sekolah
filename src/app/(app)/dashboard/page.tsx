@@ -22,20 +22,20 @@ interface DashData {
   avgScore: number | null;
   recentAttempts: RecentAttempt[];
   classes: string[];
+  role: string;
+  schoolName: string;
 }
 
 export default function DashboardPage() {
   const [data, setData] = useState<DashData | null>(null);
-  const [school, setSchool] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
+    // Satu panggilan saja: /api/dashboard sudah mengembalikan nama
+    // sekolah + peran user, jadi tidak perlu panggilan /api/settings lagi.
     api<DashData>("/api/dashboard")
       .then(setData)
       .catch((e) => setError(e instanceof Error ? e.message : "Gagal memuat."));
-    api<{ settings: Record<string, string> }>("/api/settings")
-      .then((d) => setSchool(d.settings.school_name ?? ""))
-      .catch(() => undefined);
   }, []);
 
   if (error) return <div className="error">{error}</div>;
@@ -44,7 +44,7 @@ export default function DashboardPage() {
   return (
     <div>
       <h2>Beranda &amp; Ringkasan</h2>
-      <p className="page-sub">{school || "Aplikasi Ujian Sekolah"}</p>
+      <p className="page-sub">{data.schoolName || "Aplikasi Ujian Sekolah"}</p>
 
       <div className="stats">
         <div className="stat">
@@ -113,15 +113,19 @@ export default function DashboardPage() {
         )}
       </div>
 
-      <div className="card">
-        <h3>Pintasan</h3>
-        <div className="btn-row">
-          <Link className="btn" href="/bank-soal">Bank Soal</Link>
-          <Link className="btn" href="/jadwal">Jadwal &amp; Token</Link>
-          <Link className="btn" href="/monitoring">Live Monitoring</Link>
-          <Link className="btn" href="/penilaian">Penilaian &amp; Leger</Link>
+      {/* Pintasan hanya untuk admin & guru. Akun siswa tidak melihat
+          menu-menu ini di sidebar, jadi jangan tampilkan juga di sini. */}
+      {data.role !== "siswa" && (
+        <div className="card">
+          <h3>Pintasan</h3>
+          <div className="btn-row">
+            <Link className="btn" href="/bank-soal">Bank Soal</Link>
+            <Link className="btn" href="/jadwal">Jadwal &amp; Token</Link>
+            <Link className="btn" href="/monitoring">Live Monitoring</Link>
+            <Link className="btn" href="/penilaian">Penilaian &amp; Leger</Link>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
