@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/client";
 import type { SessionUser } from "@/lib/auth";
+import { displayRombel } from "@/lib/student-identity";
 
 const MENUS: { href: string; label: string; roles: string[] }[] = [
   { href: "/dashboard", label: "Beranda & Ringkasan", roles: ["admin", "guru", "siswa"] },
@@ -93,7 +94,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     <div className="layout">
       <aside className="sidebar">
         <h1>Aplikasi Ujian Sekolah</h1>
-        <div className="sub">SMA Negeri 1 Ile Mandiri</div>
+        <div className="sub">SD Negeri Talang</div>
         <nav>
           {menus.map((m) => (
             <Link
@@ -112,9 +113,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <div>
             {ROLE_LABEL[user.role]}
             {user.role === "guru" && user.classes?.length
-              ? ` • Kelas ${user.classes.join(", ")}`
+              ? ` • ${user.classes.map(displayRombel).join(", ")}`
               : ""}
-            {user.role === "siswa" && user.rombel ? ` • Kelas ${user.rombel}` : ""}
+            {user.role === "siswa" && user.rombel ? ` • ${displayRombel(user.rombel)}` : ""}
           </div>
           <div className="muted">@{user.username}</div>
           <button className="btn btn-sm mt" onClick={logout}>

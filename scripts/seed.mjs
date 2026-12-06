@@ -46,7 +46,7 @@ async function main() {
 
   // --- Profil sekolah (data contoh) ---
   const settings = [
-    ["school_name", "SMA Negeri 1 Ile Mandiri"],
+    ["school_name", "SD Negeri Talang"],
     ["school_address", "Ile Mandiri, Flores Timur, Nusa Tenggara Timur"],
     ["school_principal", "—"],
     ["school_year", "2025/2026"],

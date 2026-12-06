@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Aplikasi Ujian Sekolah",
-  description: "Aplikasi ujian sekolah (CBT) — SMA Negeri 1 Ile Mandiri",
+  description: "Aplikasi ujian sekolah (CBT) — SD Negeri Talang",
 };
 
 export default function RootLayout({

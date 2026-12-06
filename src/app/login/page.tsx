@@ -69,7 +69,7 @@ export default function LoginPage() {
     <div className="login-wrap">
       <div className="login-card">
         <h1>Aplikasi Ujian Sekolah</h1>
-        <p className="sub">SMA Negeri 1 Ile Mandiri</p>
+        <p className="sub">SD Negeri Talang</p>
 
         <div className="btn-row mb" role="tablist">
           <button

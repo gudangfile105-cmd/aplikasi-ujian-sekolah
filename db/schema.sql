@@ -1,4 +1,4 @@
--- Skema Aplikasi Ujian Sekolah (CBT) — SMA Negeri 1 Ile Mandiri
+-- Skema Aplikasi Ujian Sekolah (CBT) — SD Negeri Talang
 -- PostgreSQL. Dijalankan lewat: npm run db:setup
 -- Semua tabel dibuat idempotent (CREATE TABLE IF NOT EXISTS).
 

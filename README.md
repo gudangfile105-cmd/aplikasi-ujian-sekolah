@@ -1,6 +1,6 @@
 # Aplikasi Ujian Sekolah (CBT)
 
-Aplikasi ujian sekolah berbasis web — **SMA Negeri 1 Ile Mandiri** — siap
+Aplikasi ujian sekolah berbasis web — **SD Negeri Talang** — siap
 di-deploy ke Vercel. Dibangun dengan **Next.js (App Router) + TypeScript +
 PostgreSQL**. Semua data tersimpan di Postgres lewat `DATABASE_URL`; tidak ada
 penyimpanan file lokal dan tidak ada kode khusus Muse.
