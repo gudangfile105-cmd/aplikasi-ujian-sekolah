@@ -18,9 +18,10 @@ export async function POST(req: Request) {
     id: number;
     schedule_id: number;
     status: string;
+    score: number | null;
     answers: Record<string, unknown>;
   }>(
-    `SELECT id, schedule_id, status, answers FROM attempts
+    `SELECT id, schedule_id, status, score, answers FROM attempts
      WHERE id = $1 AND student_id = $2`,
     [attemptId, me.studentId]
   );
@@ -29,7 +30,9 @@ export async function POST(req: Request) {
   }
   const a = att.rows[0];
   if (a.status === "finished") {
-    return NextResponse.json({ ok: true, alreadyFinished: true });
+    // Sudah dinilai sebelumnya — kembalikan nilai yang tersimpan,
+    // jangan hitung ulang (klik ganda / dua tab tidak boleh mengubah nilai).
+    return NextResponse.json({ ok: true, alreadyFinished: true, score: a.score });
   }
   const qs = await query<{
     id: number;

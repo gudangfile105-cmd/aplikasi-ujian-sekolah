@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE UNIQUE INDEX IF NOT EXISTS attempts_one_active_idx
   ON attempts (student_id, schedule_id) WHERE status = 'in_progress';
 
+-- Satu nilai selesai per siswa per jadwal (pelapis di database): dua
+-- attempt 'finished' untuk jadwal yang sama tidak pernah tercipta,
+-- walau ada celah di logika aplikasi. Penegakan utamanya ada di
+-- /api/exam/start yang menolak paket yang sudah selesai.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_one_finished
+  ON attempts (student_id, schedule_id) WHERE status = 'finished';
+
 CREATE TABLE IF NOT EXISTS violation_logs (
   id          SERIAL PRIMARY KEY,
   attempt_id  INT NOT NULL REFERENCES attempts (id) ON DELETE CASCADE,

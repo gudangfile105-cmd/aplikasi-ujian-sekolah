@@ -5,7 +5,15 @@ import { computeScore } from "@/lib/score";
 
 export const dynamic = "force-dynamic";
 
-/** Siswa memulai ujian dengan token. Mengembalikan soal TANPA kunci jawaban. */
+/**
+ * Siswa memulai ujian dengan token. Mengembalikan soal TANPA kunci jawaban.
+ *
+ * Satu kali per paket: siswa yang sudah menyelesaikan paket ini (di jadwal
+ * mana pun) tidak bisa mengulang — start mengembalikan {finished, score}
+ * dan halaman menampilkan layar "Ujian Sudah Selesai". Siswa yang masih
+ * mengerjakan (in_progress) melanjutkan attempt yang sama dari perangkat
+ * mana pun; jawaban yang sudah tersimpan ikut terbawa.
+ */
 export async function POST(req: Request) {
   const me = await requireUser(["siswa"]);
   if (me instanceof Response) return me;
@@ -58,6 +66,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Waktu ujian sudah berakhir." }, { status: 400 });
   }
 
+  // Attempt terbaru siswa ini untuk PAKET ini — di jadwal mana pun.
+  // (Bukan per jadwal saja: paket yang sama bisa punya dua jadwal untuk
+  // kelas yang sama, dan itu tetap satu kali pengerjaan.)
   const existing = await query<{
     id: number;
     status: string;
@@ -65,10 +76,16 @@ export async function POST(req: Request) {
     doubt: number[];
     score: number | null;
     started_at: string;
+    schedule_id: number;
+    att_duration: number;
+    att_title: string;
   }>(
-    `SELECT id, status, answers, doubt, score, started_at FROM attempts
-     WHERE student_id = $1 AND schedule_id = $2 ORDER BY started_at DESC LIMIT 1`,
-    [me.studentId, schedule.id]
+    `SELECT a.id, a.status, a.answers, a.doubt, a.score, a.started_at,
+            a.schedule_id, sc.duration_minutes AS att_duration, sc.title AS att_title
+     FROM attempts a JOIN schedules sc ON sc.id = a.schedule_id
+     WHERE a.student_id = $1 AND sc.package_id = $2
+     ORDER BY a.started_at DESC LIMIT 1`,
+    [me.studentId, schedule.package_id]
   );
   const att = existing.rows[0];
   if (att && att.status === "finished") {
@@ -83,11 +100,13 @@ export async function POST(req: Request) {
   let startedAt: Date;
   let answers: Record<string, number> = {};
   let doubt: number[] = [];
+  let respTitle = schedule.title;
+  let respDuration = schedule.duration_minutes;
   if (att && att.status === "in_progress") {
     // Ujian yang sudah lewat batas waktu tidak bisa dilanjutkan dari
     // perangkat mana pun: selesaikan otomatis dengan jawaban yang tersimpan.
     const deadline = new Date(
-      new Date(att.started_at).getTime() + schedule.duration_minutes * 60 * 1000
+      new Date(att.started_at).getTime() + att.att_duration * 60 * 1000
     );
     if (now > deadline) {
       const qs = await query<{
@@ -99,7 +118,7 @@ export async function POST(req: Request) {
       }>(
         `SELECT q.id, q.type, q.correct_index, q.answer, q.weight FROM questions q
          JOIN schedules sc ON sc.package_id = q.package_id WHERE sc.id = $1`,
-        [schedule.id]
+        [att.schedule_id]
       );
       const { score } = computeScore(qs.rows, att.answers ?? {});
       await query(
@@ -116,6 +135,8 @@ export async function POST(req: Request) {
     startedAt = new Date(att.started_at);
     answers = att.answers ?? {};
     doubt = att.doubt ?? [];
+    respTitle = att.att_title;
+    respDuration = att.att_duration;
   } else {
     // ON CONFLICT: dua ketukan "Mulai" bersamaan (atau dua tab/perangkat)
     // tidak boleh membuat dua attempt — yang kalah memakai attempt yang ada.
@@ -136,11 +157,15 @@ export async function POST(req: Request) {
         answers: Record<string, number>;
         doubt: number[];
         started_at: string;
+        att_duration: number;
+        att_title: string;
       }>(
-        `SELECT id, status, answers, doubt, started_at FROM attempts
-         WHERE student_id = $1 AND schedule_id = $2 AND status = 'in_progress'
-         ORDER BY started_at DESC LIMIT 1`,
-        [me.studentId, schedule.id]
+        `SELECT a.id, a.status, a.answers, a.doubt, a.started_at,
+                sc.duration_minutes AS att_duration, sc.title AS att_title
+         FROM attempts a JOIN schedules sc ON sc.id = a.schedule_id
+         WHERE a.student_id = $1 AND sc.package_id = $2 AND a.status = 'in_progress'
+         ORDER BY a.started_at DESC LIMIT 1`,
+        [me.studentId, schedule.package_id]
       );
       const won = again.rows[0];
       if (!won) {
@@ -153,6 +178,8 @@ export async function POST(req: Request) {
       startedAt = new Date(won.started_at);
       answers = won.answers ?? {};
       doubt = won.doubt ?? [];
+      respTitle = won.att_title;
+      respDuration = won.att_duration;
     }
   }
 
@@ -168,12 +195,12 @@ export async function POST(req: Request) {
      FROM questions WHERE package_id = $1 ORDER BY sort_order, id`,
     [schedule.package_id]
   );
-  const endsAt = new Date(startedAt.getTime() + schedule.duration_minutes * 60 * 1000);
+  const endsAt = new Date(startedAt.getTime() + respDuration * 60 * 1000);
   return NextResponse.json({
     attemptId,
-    scheduleTitle: schedule.title,
+    scheduleTitle: respTitle,
     packageTitle: schedule.package_title,
-    durationMinutes: schedule.duration_minutes,
+    durationMinutes: respDuration,
     endsAt: endsAt.toISOString(),
     questions: qs.rows,
     answers,

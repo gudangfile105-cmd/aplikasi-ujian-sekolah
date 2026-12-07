@@ -33,6 +33,8 @@ interface MySchedule {
   token: string;
   duration_minutes: number;
   status: string;
+  attempt_status?: string | null;
+  attempt_score?: number | null;
 }
 
 function fmtRemaining(ms: number): string {
@@ -115,11 +117,25 @@ export default function UjianPage() {
       // Pastikan jawaban terakhir sudah tersimpan di server SEBELUM dinilai —
       // kalau tidak, nilai dihitung dari jawaban lama.
       await flushSave();
-      const d = await api<{ score: number; correct: number; total: number; manual?: number }>(
-        "/api/exam/finish",
-        { method: "POST", body: JSON.stringify({ attemptId: exam.attemptId }) }
-      );
-      setResult({ score: d.score, correct: d.correct, total: d.total, manual: d.manual });
+      const d = await api<{
+        score?: number;
+        correct?: number;
+        total?: number;
+        manual?: number;
+        alreadyFinished?: boolean;
+      }>("/api/exam/finish", {
+        method: "POST",
+        body: JSON.stringify({ attemptId: exam.attemptId }),
+      });
+      if (d.alreadyFinished) {
+        // Sudah dinilai sebelumnya (mis. guru menutup paksa dari
+        // monitoring saat siswa masih di halaman ujian) — tampilkan
+        // layar "sudah selesai" dengan nilai yang tersimpan.
+        setAlreadyFinished(d.score ?? null);
+        setExam(null);
+        return;
+      }
+      setResult({ score: d.score ?? 0, correct: d.correct ?? 0, total: d.total ?? 0, manual: d.manual });
       setExam(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal mengirim jawaban.");
@@ -539,12 +555,21 @@ export default function UjianPage() {
                     <td>{s.package_title}</td>
                     <td>{s.duration_minutes} menit</td>
                     <td>
-                      <button
-                        className="btn btn-sm btn-primary"
-                        onClick={() => void startWithToken(s.token)}
-                      >
-                        Mulai
-                      </button>
+                      {s.attempt_status === "finished" ? (
+                        <span className="badge badge-green">
+                          Selesai
+                          {typeof s.attempt_score === "number"
+                            ? ` — Nilai ${Math.round(s.attempt_score)}`
+                            : ""}
+                        </span>
+                      ) : (
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => void startWithToken(s.token)}
+                        >
+                          {s.attempt_status === "in_progress" ? "Lanjutkan" : "Mulai"}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

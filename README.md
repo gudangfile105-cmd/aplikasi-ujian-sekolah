@@ -33,6 +33,15 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   baris baru. Baris ganda yang sudah terlanjur ada digabung dengan
   `bersihkan-duplikat-siswa.sql` (nilai ujian dan akun dipindah ke baris
   yang dipertahankan, ejaan kelas diseragamkan tanpa awalan).
+- **Satu kali pengerjaan per paket ujian**: siswa yang sudah
+  menyelesaikan suatu paket (di jadwal mana pun) tidak bisa mengulang —
+  masuk dengan token yang sama menampilkan layar "Ujian Sudah Selesai"
+  beserta nilainya, dan daftar "Jadwal Ujian Kelas Saya" menandai paket
+  yang sudah selesai. Siswa yang belum selesai tetap bisa melanjutkan
+  attempt yang sama (jawaban tersimpan ikut terbawa). Kirim jawaban
+  ganda (dua tab/klik) tidak menghitung ulang nilai. Database punya
+  pelapis: indeks unik `idx_attempts_one_finished` (satu nilai selesai
+  per siswa per jadwal).
 - **Penugasan kelas guru**: admin mencentang kelas per akun guru (di form
   Tambah Petugas maupun di bagian Penugasan Kelas Guru). Di form Tambah
   Petugas, saat peran = Guru, muncul bagian **Kelas yang Diampu** (centang
