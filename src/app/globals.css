@@ -283,8 +283,8 @@ label { display: block; font-size: 13px; font-weight: 800; margin-bottom: 4px; }
   width: 100%;
   max-width: 400px;
 }
-.login-card h1 { font-size: 23px; font-weight: 900; margin: 0 0 4px; }
-.login-card .sub { color: var(--muted); font-size: 14px; font-weight: 700; margin: 0 0 20px; }
+.login-card h1 { font-size: 23px; font-weight: 900; margin: 0 0 4px; text-align: center; }
+.login-card .sub { color: var(--muted); font-size: 14px; font-weight: 700; margin: 0 0 20px; text-align: center; }
 
 /* ---------- Exam ---------- */
 .exam-timer {

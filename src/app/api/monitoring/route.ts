@@ -114,6 +114,25 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (action === "unlock") {
+    const studentId = Number(body.studentId);
+    if (!studentId) return NextResponse.json({ error: "Siswa wajib dipilih." }, { status: 400 });
+    const s = await query<{ user_id: number | null; rombel: string }>(
+      `SELECT user_id, rombel FROM students WHERE id = $1`,
+      [studentId]
+    );
+    if (s.rows.length === 0) {
+      return NextResponse.json({ error: "Siswa tidak ditemukan." }, { status: 404 });
+    }
+    if (me.role === "guru" && !(me.classes ?? []).includes(s.rows[0].rombel)) {
+      return NextResponse.json({ error: "Siswa ini bukan kelas Anda." }, { status: 403 });
+    }
+    if (s.rows[0].user_id) {
+      await query(`UPDATE users SET locked = FALSE WHERE id = $1`, [s.rows[0].user_id]);
+    }
+    return NextResponse.json({ ok: true });
+  }
+
   if (action === "unlock-all") {
     await query(
       me.role === "admin"

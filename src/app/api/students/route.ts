@@ -22,22 +22,26 @@ export async function GET() {
       rombel: string;
       room: string | null;
       locked: boolean;
+      has_account: boolean;
     }>(
       me.role === "admin"
-        ? `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
+        ? `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked,
+                  (u.id IS NOT NULL) AS has_account
            FROM students s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.rombel, s.name`
-        : `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked
+        : `SELECT s.id, s.name, s.nis, s.rombel, s.room, COALESCE(u.locked, false) AS locked,
+                  (u.id IS NOT NULL) AS has_account
            FROM students s LEFT JOIN users u ON u.id = s.user_id
            WHERE s.rombel = ANY($1) ORDER BY s.rombel, s.name`,
       me.role === "admin" ? [] : [classes]
     ),
     allClasses(),
   ]);
-  return NextResponse.json({ students: r.rows, classes: all });
+  // Guru hanya ditawari kelas yang diampunya di formulir tambah/ubah.
+  return NextResponse.json({ students: r.rows, classes: me.role === "admin" ? all : classes });
 }
 
 export async function POST(req: Request) {
-  const me = await requireUser(["admin"]);
+  const me = await requireUser(["admin", "guru"]);
   if (me instanceof Response) return me;
   const body = await req.json();
   // Form ini hanya alat koreksi data — siswa mendaftar sendiri lewat
@@ -52,6 +56,16 @@ export async function POST(req: Request) {
       { error: "Nama dan rombel wajib diisi." },
       { status: 400 }
     );
+  }
+  // Guru hanya boleh menambah siswa ke kelas yang diampunya.
+  if (me.role === "guru") {
+    const mine = await visibleClasses(me);
+    if (!mine.includes(rombel)) {
+      return NextResponse.json(
+        { error: "Kelas ini bukan kelas yang Anda ampu." },
+        { status: 403 }
+      );
+    }
   }
   const dupName = await query(
     `SELECT id FROM students WHERE LOWER(name) = LOWER($1) AND rombel = $2`,

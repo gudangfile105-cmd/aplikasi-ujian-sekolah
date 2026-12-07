@@ -10,6 +10,7 @@ interface Student {
   rombel: string;
   room: string | null;
   locked: boolean;
+  has_account: boolean;
 }
 
 interface Schedule {
@@ -25,8 +26,14 @@ export default function SiswaPage() {
   const [classes, setClasses] = useState<string[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isGuru, setIsGuru] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+
+  // Guru boleh tambah/ubah siswa dan mengaktifkan/menonaktifkan akun
+  // siswa di kelasnya sendiri (hapus tetap admin). Server memeriksa
+  // lagi kelasnya — UI di sini hanya menampilkan tombolnya.
+  const canManage = isAdmin || isGuru;
 
   const [fName, setFName] = useState("");
   const [fNis, setFNis] = useState("");
@@ -44,6 +51,7 @@ export default function SiswaPage() {
         api<{ schedules: Schedule[] }>("/api/schedules"),
       ]);
       setIsAdmin(me.user.role === "admin");
+      setIsGuru(me.user.role === "guru");
       setStudents(s.students);
       setClasses(s.classes);
       setSchedules(j.schedules);
@@ -109,6 +117,25 @@ export default function SiswaPage() {
     setFRoom(s.room ?? "");
   }
 
+  async function toggleLock(s: Student) {
+    setErr("");
+    setMsg("");
+    try {
+      await api("/api/monitoring", {
+        method: "POST",
+        body: JSON.stringify({ action: s.locked ? "unlock" : "lock", studentId: s.id }),
+      });
+      setMsg(
+        s.locked
+          ? `Akun ${s.name} diaktifkan kembali.`
+          : `Akun ${s.name} dinonaktifkan.`
+      );
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal mengubah status siswa.");
+    }
+  }
+
   async function deleteStudent(id: number, name: string) {
     if (!confirm(`Hapus siswa "${name}" beserta akunnya?`)) return;
     try {
@@ -130,7 +157,7 @@ export default function SiswaPage() {
       {err && <div className="error">{err}</div>}
       {msg && <div className="success">{msg}</div>}
 
-      {isAdmin && (
+      {canManage && (
         <div className="card">
           <h3>{editId ? "Ubah Siswa" : "Tambah Siswa"}</h3>
           <form onSubmit={saveStudent}>
@@ -167,7 +194,8 @@ export default function SiswaPage() {
                       {c}
                     </option>
                   ))}
-                  <option value="__baru__">+ Kelas baru…</option>
+                  {/* Guru hanya boleh memilih kelas yang diampunya. */}
+                  {!isGuru && <option value="__baru__">+ Kelas baru…</option>}
                 </select>
               </div>
               {fRombel === "__baru__" && (
@@ -215,7 +243,7 @@ export default function SiswaPage() {
                 <th>Rombel</th>
                 <th>Ruang</th>
                 <th>Status</th>
-                {isAdmin && <th>Aksi</th>}
+                {canManage && <th>Aksi</th>}
               </tr>
             </thead>
             <tbody>
@@ -232,18 +260,32 @@ export default function SiswaPage() {
                       <span className="badge badge-green">Aktif</span>
                     )}
                   </td>
-                  {isAdmin && (
+                  {canManage && (
                     <td>
                       <div className="btn-row">
                         <button className="btn btn-sm" onClick={() => startEdit(s)}>
                           Ubah
                         </button>
                         <button
-                          className="btn btn-sm btn-danger"
-                          onClick={() => deleteStudent(s.id, s.name)}
+                          className="btn btn-sm"
+                          disabled={!s.has_account}
+                          title={
+                            s.has_account
+                              ? ""
+                              : "Siswa belum pernah login — belum ada akun untuk dikunci."
+                          }
+                          onClick={() => toggleLock(s)}
                         >
-                          Hapus
+                          {s.locked ? "Aktifkan" : "Nonaktifkan"}
                         </button>
+                        {isAdmin && (
+                          <button
+                            className="btn btn-sm btn-danger"
+                            onClick={() => deleteStudent(s.id, s.name)}
+                          >
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     </td>
                   )}

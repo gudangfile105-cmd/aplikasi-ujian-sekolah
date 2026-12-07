@@ -16,7 +16,15 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   Anti-Kecurangan; Penilaian, Analisis & Leger; Sinkronisasi Offline JSON.
 - **Guru**: hanya melihat siswa, monitoring, hasil/leger, dan hitungan
   dashboard dari **kelas yang diampu**. Siswa hanya melihat ujian kelasnya
-  sendiri. Admin melihat semua kelas.
+  sendiri. Admin melihat semua kelas. Di akun guru, menu sidebar tampil
+  tanpa nomor urut ("Data Siswa & Kartu Ujian", bukan "2. Data Siswa…").
+- **Guru mengelola siswa kelasnya**: di Data Siswa & Kartu Ujian, guru
+  bisa menambah siswa, mengubah data siswa, menyimpan, dan
+  mengaktifkan/menonaktifkan akun siswa — semuanya terbatas pada kelas
+  yang diampunya (server menolak kelas lain; hapus siswa tetap admin
+  saja). Tombol Nonaktifkan hanya aktif bila siswa sudah pernah login
+  (sudah punya akun); siswa yang belum pernah login tidak bisa dikunci.
+  Judul dan nama sekolah di halaman login rata tengah.
 - **Penugasan kelas guru**: admin mencentang kelas per akun guru (di form
   Tambah Petugas maupun di bagian Penugasan Kelas Guru). Di form Tambah
   Petugas, saat peran = Guru, muncul bagian **Kelas yang Diampu** (centang

@@ -102,7 +102,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               href={m.href}
               className={`nav-link${pathname === m.href ? " active" : ""}`}
             >
-              {m.label}
+              {/* Akun guru melihat menu tanpa nomor urut ("2. Data Siswa…" → "Data Siswa…"). */}
+              {user.role === "guru" ? m.label.replace(/^\d+\.\s*/, "") : m.label}
             </Link>
           ))}
         </nav>

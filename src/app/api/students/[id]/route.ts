@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { allClasses, visibleClasses } from "@/lib/scope";
 import {
   normalizeStudentName,
   normalizeRombel,
@@ -12,7 +13,7 @@ export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const me = await requireUser(["admin"]);
+  const me = await requireUser(["admin", "guru"]);
   if (me instanceof Response) return me;
   const { id } = await params;
   const body = await req.json();
@@ -28,12 +29,23 @@ export async function PUT(
       { status: 400 }
     );
   }
-  const cur = await query<{ user_id: number | null; nis: string }>(
-    `SELECT user_id, nis FROM students WHERE id = $1`,
+  const cur = await query<{ user_id: number | null; nis: string; rombel: string }>(
+    `SELECT user_id, nis, rombel FROM students WHERE id = $1`,
     [id]
   );
   if (cur.rows.length === 0) {
     return NextResponse.json({ error: "Siswa tidak ditemukan." }, { status: 404 });
+  }
+  // Guru hanya boleh mengubah siswa di kelas yang diampunya, dan tidak
+  // boleh memindahkan siswa ke kelas lain yang bukan ampuannya.
+  if (me.role === "guru") {
+    const mine = await visibleClasses(me);
+    if (!mine.includes(cur.rows[0].rombel) || !mine.includes(rombel)) {
+      return NextResponse.json(
+        { error: "Siswa ini bukan kelas Anda." },
+        { status: 403 }
+      );
+    }
   }
   const dupName = await query(
     `SELECT id FROM students
