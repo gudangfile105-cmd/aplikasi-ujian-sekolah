@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { visibleClasses } from "@/lib/scope";
 import { computeScore } from "@/lib/score";
+import { normalizeRombel } from "@/lib/student-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -105,7 +106,7 @@ export async function POST(req: Request) {
     if (s.rows.length === 0) {
       return NextResponse.json({ error: "Siswa tidak ditemukan." }, { status: 404 });
     }
-    if (me.role === "guru" && !(me.classes ?? []).includes(s.rows[0].rombel)) {
+    if (me.role === "guru" && !(me.classes ?? []).includes(normalizeRombel(s.rows[0].rombel))) {
       return NextResponse.json({ error: "Siswa ini bukan kelas Anda." }, { status: 403 });
     }
     if (s.rows[0].user_id) {
@@ -124,7 +125,7 @@ export async function POST(req: Request) {
     if (s.rows.length === 0) {
       return NextResponse.json({ error: "Siswa tidak ditemukan." }, { status: 404 });
     }
-    if (me.role === "guru" && !(me.classes ?? []).includes(s.rows[0].rombel)) {
+    if (me.role === "guru" && !(me.classes ?? []).includes(normalizeRombel(s.rows[0].rombel))) {
       return NextResponse.json({ error: "Siswa ini bukan kelas Anda." }, { status: 403 });
     }
     if (s.rows[0].user_id) {
@@ -165,7 +166,7 @@ export async function POST(req: Request) {
     if (a.rows[0].status !== "in_progress") {
       return NextResponse.json({ error: "Ujian sudah selesai." }, { status: 400 });
     }
-    if (me.role === "guru" && !(me.classes ?? []).includes(a.rows[0].rombel)) {
+    if (me.role === "guru" && !(me.classes ?? []).includes(normalizeRombel(a.rows[0].rombel))) {
       return NextResponse.json({ error: "Siswa ini bukan kelas Anda." }, { status: 403 });
     }
     const qs = await query<{

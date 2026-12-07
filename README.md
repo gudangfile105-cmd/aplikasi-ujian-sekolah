@@ -24,7 +24,15 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   yang diampunya (server menolak kelas lain; hapus siswa tetap admin
   saja). Tombol Nonaktifkan hanya aktif bila siswa sudah pernah login
   (sudah punya akun); siswa yang belum pernah login tidak bisa dikunci.
-  Judul dan nama sekolah di halaman login rata tengah.
+  Judul dan nama sekolah di halaman login rata tengah. Di bawah tombol
+  "Masuk Ujian" tertulis `sdntalang@2026/2027` (rata tengah).
+- **Login siswa anti-duplikat**: pencocokan nama + kelas mengabaikan
+  awalan "Kelas " ("V" cocok dengan "Kelas V"), dan daftar kelas yang
+  dikenal dibuang ejaan gandanya (ejaan data siswa didahulukan) — siswa
+  yang sudah terdaftar selalu masuk ke baris yang sama, tidak membuat
+  baris baru. Baris ganda yang sudah terlanjur ada digabung dengan
+  `bersihkan-duplikat-siswa.sql` (nilai ujian dan akun dipindah ke baris
+  yang dipertahankan, ejaan kelas diseragamkan tanpa awalan).
 - **Penugasan kelas guru**: admin mencentang kelas per akun guru (di form
   Tambah Petugas maupun di bagian Penugasan Kelas Guru). Di form Tambah
   Petugas, saat peran = Guru, muncul bagian **Kelas yang Diampu** (centang

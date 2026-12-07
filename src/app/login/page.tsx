@@ -129,10 +129,8 @@ export default function LoginPage() {
             <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
               {busy ? "Memeriksa…" : "Masuk Ujian"}
             </button>
-            <p className="hint mt">
-              Cukup ketik nama dan pilih kelasmu — datamu otomatis tercatat di
-              daftar siswa kelas itu. Bila namamu sudah terdaftar di kelas
-              yang sama, kamu langsung masuk ke data yang sama.
+            <p className="hint mt" style={{ textAlign: "center" }}>
+              sdntalang@2026/2027
             </p>
           </form>
         ) : (

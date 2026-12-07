@@ -40,7 +40,7 @@ export async function PUT(
   // boleh memindahkan siswa ke kelas lain yang bukan ampuannya.
   if (me.role === "guru") {
     const mine = await visibleClasses(me);
-    if (!mine.includes(cur.rows[0].rombel) || !mine.includes(rombel)) {
+    if (!mine.includes(normalizeRombel(cur.rows[0].rombel)) || !mine.includes(rombel)) {
       return NextResponse.json(
         { error: "Siswa ini bukan kelas Anda." },
         { status: 403 }

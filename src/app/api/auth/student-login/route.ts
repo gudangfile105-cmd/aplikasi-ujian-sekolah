@@ -5,6 +5,7 @@ import { createSession, sessionCookie, hashInternalPassword } from "@/lib/auth";
 import {
   normalizeStudentName,
   resolveRombel,
+  dedupeRombels,
 } from "@/lib/student-identity";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,13 @@ export const dynamic = "force-dynamic";
  * otomatis dengan nomor peserta otomatis (P-0001, ...). Baris itu langsung
  * tampil di daftar siswa guru kelas tersebut, monitoring, hasil, dan
  * hitungan dashboard.
+ *
+ * Anti-duplikat: kelas pernah tersimpan dalam dua ejaan ("V" dari impor
+ * Excel, "Kelas V" dari penugasan guru), dan pencocokan lama memakai
+ * rombel persis — siswa yang sudah ada tidak ketemu lalu dibuatkan baris
+ * baru. Sekarang pencocokan mengabaikan awalan "Kelas " (langkah 0 di
+ * bawah), dan daftar kelas yang dikenal dibuang ejaan gandanya dengan
+ * ejaan data siswa didahulukan, jadi ejaan hasil resolusi selalu sama.
  *
  * Atomisitas: pencocokan/pembuatan memakai upsert dengan indeks unik
  * (LOWER(name), rombel) di dalam satu transaksi, jadi dua perangkat yang
@@ -42,15 +50,24 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    const known = await query<{ rombel: string }>(
-      `SELECT rombel FROM students
-       UNION SELECT class_name FROM teacher_classes
-       UNION SELECT rombel FROM schedules`
-    );
-    const rombel = resolveRombel(
-      String(body.rombel),
-      known.rows.map((r) => r.rombel)
-    );
+    // Daftar kelas yang dikenal: siswa dulu (ejaannya yang menang),
+    // lalu penugasan guru dan jadwal; ejaan ganda dibuang ("V" dan
+    // "Kelas V" -> satu, bentuk tanpa awalan didahulukan). Urutan ini
+    // deterministik — sebelumnya UNION tanpa ORDER BY membuat urutan
+    // berubah-ubah dan ejaan hasil resolusi tidak bisa ditebak.
+    const [st, tc, sc] = await Promise.all([
+      query<{ rombel: string }>(`SELECT rombel FROM students ORDER BY rombel`),
+      query<{ rombel: string }>(
+        `SELECT class_name AS rombel FROM teacher_classes ORDER BY class_name`
+      ),
+      query<{ rombel: string }>(`SELECT rombel FROM schedules ORDER BY rombel`),
+    ]);
+    const known = dedupeRombels([
+      ...st.rows.map((r) => r.rombel),
+      ...tc.rows.map((r) => r.rombel),
+      ...sc.rows.map((r) => r.rombel),
+    ]);
+    const rombel = resolveRombel(String(body.rombel), known);
 
     // Hash akun internal dihitung DI LUAR transaksi: bcrypt cost 10
     // menahan koneksi pool ~150ms — saat 150 siswa masuk bersamaan,
@@ -63,28 +80,50 @@ export async function POST(req: Request) {
       randomBytes(24).toString("hex")
     );
 
-    const { studentId, userId } = await withTx(async (client) => {
-      // 1) Upsert atomik: pemenang INSERT, yang kalah mendapat 0 baris
-      //    (INSERT yang berkonflik menunggu transaksi pemenang selesai).
-      const ins = await client.query<{ id: number }>(
-        `INSERT INTO students (user_id, name, nis, rombel)
-         VALUES (NULL, $1, 'P-' || LPAD(nextval('student_no_seq')::text, 4, '0'), $2)
-         ON CONFLICT (LOWER(name), rombel) DO NOTHING RETURNING id`,
+    const { studentId, userId, studentRombel } = await withTx(async (client) => {
+      // 0) Cari dulu baris yang sudah ada dengan pencocokan yang
+      //    mengabaikan awalan "Kelas " ("V" cocok dengan "Kelas V").
+      //    Apa pun ejaan kelas yang diketik siswa, ia masuk ke baris
+      //    yang sama — bukan baris baru. Ejaan tersimpan dipertahankan.
+      const found = await client.query<{ id: number; rombel: string }>(
+        `SELECT id, rombel FROM students
+         WHERE LOWER(name) = LOWER($1)
+           AND LOWER(REGEXP_REPLACE(rombel, '^kelas\\s+', '', 'i'))
+             = LOWER(REGEXP_REPLACE($2, '^kelas\\s+', '', 'i'))
+         ORDER BY (user_id IS NULL), id LIMIT 1`,
         [name, rombel]
       );
       let studentId: number;
-      if (ins.rows[0]) {
-        studentId = ins.rows[0].id;
+      let studentRombel: string;
+      if (found.rows[0]) {
+        studentId = found.rows[0].id;
+        studentRombel = found.rows[0].rombel;
       } else {
-        const sel = await client.query<{ id: number }>(
-          `SELECT id FROM students
-           WHERE LOWER(name) = LOWER($1) AND rombel = $2`,
+        // 1) Upsert atomik: pemenang INSERT, yang kalah mendapat 0 baris
+        //    (INSERT yang berkonflik menunggu transaksi pemenang selesai).
+        const ins = await client.query<{ id: number }>(
+          `INSERT INTO students (user_id, name, nis, rombel)
+           VALUES (NULL, $1, 'P-' || LPAD(nextval('student_no_seq')::text, 4, '0'), $2)
+           ON CONFLICT (LOWER(name), rombel) DO NOTHING RETURNING id`,
           [name, rombel]
         );
-        if (!sel.rows[0]) {
-          throw new Error("Gagal masuk. Coba lagi.");
+        if (ins.rows[0]) {
+          studentId = ins.rows[0].id;
+          studentRombel = rombel;
+        } else {
+          const sel = await client.query<{ id: number; rombel: string }>(
+            `SELECT id, rombel FROM students
+             WHERE LOWER(name) = LOWER($1)
+               AND LOWER(REGEXP_REPLACE(rombel, '^kelas\\s+', '', 'i'))
+                 = LOWER(REGEXP_REPLACE($2, '^kelas\\s+', '', 'i'))`,
+            [name, rombel]
+          );
+          if (!sel.rows[0]) {
+            throw new Error("Gagal masuk. Coba lagi.");
+          }
+          studentId = sel.rows[0].id;
+          studentRombel = sel.rows[0].rombel;
         }
-        studentId = sel.rows[0].id;
       }
 
       // 2) Pastikan ada akun pengguna tertaut (dibuat saat pertama masuk).
@@ -105,7 +144,7 @@ export async function POST(req: Request) {
           [userId, studentId]
         );
       }
-      return { studentId, userId };
+      return { studentId, userId, studentRombel };
     });
 
     const locked = await query<{ locked: boolean }>(
@@ -123,7 +162,7 @@ export async function POST(req: Request) {
     const res = NextResponse.json({
       ok: true,
       user: { id: userId, name, role: "siswa" },
-      student: { id: studentId, name, rombel },
+      student: { id: studentId, name, rombel: studentRombel },
     });
     res.cookies.set(sessionCookie(token));
     return res;

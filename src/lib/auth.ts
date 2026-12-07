@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { query } from "./db";
+import { dedupeRombels } from "./student-identity";
 
 export type Role = "admin" | "guru" | "siswa";
 
@@ -94,6 +95,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   };
   if (u.role === "siswa") {
     user.studentId = u.student_id;
+    // Ejaan tersimpan dipakai apa adanya — filter jadwal membandingkan
+    // dengan rombel jadwal yang ejaannya sama (keduanya tanpa awalan).
     user.rombel = u.rombel;
   }
   if (u.role === "guru") {
@@ -101,7 +104,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       `SELECT class_name FROM teacher_classes WHERE user_id = $1 ORDER BY class_name`,
       [u.id]
     );
-    user.classes = c.rows.map((r) => r.class_name);
+    // Buang ejaan ganda ("V" dan "Kelas V" menjadi satu "V") supaya
+    // guru tidak melihat kelasnya dobel dan filter siswa/jadwal cocok.
+    user.classes = dedupeRombels(c.rows.map((r) => r.class_name));
   }
   return user;
 }
