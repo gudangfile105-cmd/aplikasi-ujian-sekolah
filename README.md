@@ -11,6 +11,14 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   nama + kelas** (otomatis tercatat di daftar siswa kelas itu, tanpa
   NIS/kata sandi). Layar masuk **tidak menampilkan** contoh kredensial
   apa pun.
+- **Pengunci percobaan login (admin & guru)**: 5 kali kata sandi salah
+  berturut-turut mengunci akun itu 15 menit (pesan "coba lagi dalam X
+  menit"), lalu terbuka sendiri; login yang berhasil mereset hitungan
+  ke 0. Diaktifkan dengan `kunci-login-admin-guru.sql` di database
+  aktif — bila SQL belum dijalankan, login tetap jalan seperti biasa
+  tanpa pengunci (tidak ada yang rusak). Kunci ini yang membuat kata
+  sandi admin 6 angka aman dari tebakan berulang: 5 percobaan per
+  15 menit berarti 1 juta kemungkinan butuh puluhan tahun.
 - **Admin**: Beranda & Ringkasan; Data Sekolah & Pengguna; Data Siswa & Kartu
   Ujian; Bank Soal & Multimedia; Jadwal, Sesi & Token; Live Monitoring &
   Anti-Kecurangan; Penilaian, Analisis & Leger; Sinkronisasi Offline JSON.
@@ -33,6 +41,11 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   baris baru. Baris ganda yang sudah terlanjur ada digabung dengan
   `bersihkan-duplikat-siswa.sql` (nilai ujian dan akun dipindah ke baris
   yang dipertahankan, ejaan kelas diseragamkan tanpa awalan).
+- **Unduh Leger CSV rapi di Excel Indonesia**: file memakai pemisah
+  ";" (bukan ",") + BOM UTF-8, supaya dibuka langsung terbelah jadi
+  7 kolom di Excel/LibreOffice Indonesia; tanggal selesai tanpa koma
+  ("7/12/2026 20.20.57"). Sebelumnya berkoma sehingga semua isi
+  menumpuk di kolom A.
 - **Satu kali pengerjaan per paket ujian**: siswa yang sudah
   menyelesaikan suatu paket (di jadwal mana pun) tidak bisa mengulang —
   masuk dengan token yang sama menampilkan layar "Ujian Sudah Selesai"

@@ -40,8 +40,13 @@ export async function GET() {
          ORDER BY s.rombel, s.name`,
     me.role === "admin" ? [] : [classes]
   );
+  // Pemisah ";" (bukan ","): Excel berbahasa Indonesia memakai ";" sebagai
+  // pemisah kolom — file berkoma dibuka langsung jadi satu kolom saja
+  // (semua isi menumpuk di kolom A). BOM UTF-8 di depan supaya huruf
+  // Indonesia tampil benar.
+  const SEP = ";";
   const header = ["Nama", "NIS", "Rombel", "Ujian", "Paket", "Nilai", "Selesai"];
-  const lines = [header.map(csvCell).join(",")];
+  const lines = [header.map(csvCell).join(SEP)];
   for (const row of r.rows) {
     lines.push(
       [
@@ -52,16 +57,16 @@ export async function GET() {
         row.package_title,
         row.score === null ? "" : Math.round(Number(row.score)),
         row.finished_at
-          ? new Date(row.finished_at).toLocaleString("id-ID", {
-              timeZone: "Asia/Jakarta",
-            })
+          ? new Date(row.finished_at)
+              .toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
+              .replace(", ", " ")
           : "",
       ]
         .map(csvCell)
-        .join(",")
+        .join(SEP)
     );
   }
-  return new Response(lines.join("\n"), {
+  return new Response("\uFEFF" + lines.join("\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": 'attachment; filename="leger-nilai.csv"',

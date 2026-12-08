@@ -17,6 +17,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Pengunci percobaan login admin/guru: 5 kata sandi salah berturut-turut
+-- mengunci akun 15 menit (otomatis lepas). Dipakai /api/auth/login.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_count INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS students (
   id         SERIAL PRIMARY KEY,
   user_id    INT REFERENCES users (id) ON DELETE SET NULL,
