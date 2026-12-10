@@ -58,7 +58,11 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   ujian, dan analisis butir soal. Bila AI tetap menulis "1/2", sistem
   otomatis mengubahnya saat soal divalidasi/disimpan; tanggal
   (7/12/2026) dan URL tidak diubah. Jawaban isian "1/2" dari siswa
-  tetap dinilai benar.
+  tetap dinilai benar. Perbaikan 2026-12-10: di JSON, "\f" adalah
+  form-feed, jadi "\frac" dari Gemini sempat berubah menjadi ▲rac —
+  parser JSON kini melindungi perintah LaTeX (dan prompt meminta
+  pecahan ditulis "\\frac" ganda), dan teks lama yang sudah rusak
+  diperbaiki otomatis saat ditampilkan.
 - **Tombol Reset Ujian (admin saja)**: di Live Monitoring dan
   Penilaian, pada attempt yang sudah selesai, admin bisa menekan
   "Reset Ujian" — konfirmasi menyebut nama siswa, rombel, jadwal,

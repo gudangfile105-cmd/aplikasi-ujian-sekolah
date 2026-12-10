@@ -134,7 +134,7 @@ export function buildAiPrompt(input: GenerateInput): string {
     "Jika materi mengandung aksara Jawa (atau aksara daerah / huruf non-Latin lainnya), tulis aksara itu apa adanya di teks soal, pilihan jawaban, dan kunci jawaban — jangan dialihaksarakan ke huruf Latin. Contoh: aksara ꦲꦤꦕꦫꦏ tetap ditulis ꦲꦤꦕꦫꦏ.",
     "",
     "SIMBOL MATEMATIKA — WAJIB, tanpa kecuali (ini yang paling sering salah):",
-    "- Pecahan SELALU ditulis dengan garis per ASLI memakai LaTeX \\frac{a}{b}: \\frac{1}{2}, \\frac{3}{4}, \\frac{5}{8}. JANGAN PERNAH menulis pecahan dengan garis miring seperti \"1/2\" atau \"3/4\" — garis miring BUKAN garis per. Jangan memakai varian lain: JANGAN \\dfrac, JANGAN \\tfrac, JANGAN $...$, JANGAN {a}\\over{b} — selalu tulis persis \\frac{a}{b}.",
+    "- Pecahan SELALU ditulis dengan garis per ASLI memakai LaTeX \\frac{a}{b}: \\frac{1}{2}, \\frac{3}{4}, \\frac{5}{8}. JANGAN PERNAH menulis pecahan dengan garis miring seperti \"1/2\" atau \"3/4\" — garis miring BUKAN garis per. PENTING: di dalam JSON, tulis pecahan dengan DUA backslash (\\\\frac{3}{4}) — satu backslash saja di JSON akan rusak menjadi karakter aneh (huruf f hilang). Jangan memakai varian lain: JANGAN \\dfrac, JANGAN \\tfrac, JANGAN $...$, JANGAN {a}\\over{b} — selalu tulis persis \\frac{a}{b}.",
     "- Desimal memakai KOMA Indonesia, BUKAN titik: tulis 15,6 (bukan 15.6), 0,5 (bukan 0.5), 2,4 (bukan 2.4).",
     "- Perkalian memakai × (mis. 12 × 3), BUKAN huruf x dan BUKAN tanda *.",
     "- Pembagian memakai ÷ (mis. 24 ÷ 4), BUKAN garis miring / dan BUKAN titik dua :.",
@@ -201,20 +201,50 @@ export function buildAiPrompt(input: GenerateInput): string {
   ].join("\n");
 }
 
+
+/**
+ * Lindungi perintah LaTeX dari JSON.parse.
+ *
+ * Akar masalah: di JSON, "\f" = form-feed, "\t" = tab, "\n" = newline,
+ * "\b" = backspace, "\r" = carriage return. Gemini menulis "\frac{3}{4}"
+ * dengan satu backslash; JSON.parse mengubah "\f" menjadi U+000C dan
+ * huruf "f" hilang -> "\x0Crac{3}{4}" (tampil ▲rac{3}{4}). "\times"
+ * jadi tab + "imes". Karena itu, SEBELUM JSON.parse, setiap backslash
+ * tunggal di depan nama perintah LaTeX digandakan menjadi "\\frac",
+ * yang JSON.parse kembalikan sebagai "\frac" yang utuh. Backslash yang
+ * sudah ganda (JSON yang benar) tidak disentuh (lookbehind), dan escape
+ * JSON yang sah (\n, \t, \", \\, \u...) yang bukan perintah LaTeX
+ * juga tidak disentuh.
+ */
+const LATEX_COMMANDS =
+  "frac|dfrac|tfrac|times|div|leq|geq|neq|sqrt|pi|alpha|beta|gamma|delta|theta|lambda|mu|sigma|phi|omega|cdot|pm|mp|infty|approx|equiv|propto|sum|prod|int|lim|sin|cos|tan|log|ln|exp|min|max|deg|over|text|mathrm|mathbf|left|right|begin|end|hline|dots|ldots|cdots|vdots|ddots|in|subset|supset|cap|cup|notin|forall|exists|partial|nabla|angle|perp|parallel|cong|sim|simeq|ll|gg|prec|succ|preceq|succeq|oplus|otimes|odot|circ|bullet|ast|star|dagger|ddagger|prime|aleph|hbar|ell|top|bot|bar|hat|vec|dot|ddot|tilde|check|breve|acute|grave";
+export function escapeLatexInJson(text: string): string {
+  const re = new RegExp(`(?<!\\\\)\\\\(${LATEX_COMMANDS})(?![A-Za-z])`, "g");
+  return text.replace(re, "\\\\$1");
+}
+/** JSON.parse yang aman untuk jawaban Gemini (coba lindungi LaTeX dulu, lalu mentah). */
+function safeJsonParse(text: string): unknown {
+  try {
+    return JSON.parse(escapeLatexInJson(text));
+  } catch {
+    return JSON.parse(text);
+  }
+}
+
 /** Ambil JSON dari teks jawaban model (tahan terhadap pagar kode ```json). */
 export function extractJsonFromText(text: string): unknown {
   let t = text.trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (fence) t = fence[1].trim();
   try {
-    return JSON.parse(t);
+    return safeJsonParse(t);
   } catch {
     // Cari array/objek JSON pertama di dalam teks.
     const start = t.search(/[\[{]/);
     if (start >= 0) {
       const candidate = t.slice(start);
       try {
-        return JSON.parse(candidate);
+        return safeJsonParse(candidate);
       } catch {
         // Jawaban terpotong di tengah (batas token keluaran): ambil soal-soal
         // yang sudah lengkap, lalu tutup arraynya. Tanpa ini, satu jawaban
@@ -231,7 +261,7 @@ export function extractJsonFromText(text: string): unknown {
             : [cut];
           for (const a of attempts) {
             try {
-              return JSON.parse(a);
+              return safeJsonParse(a);
             } catch {
               // coba bentuk berikutnya
             }

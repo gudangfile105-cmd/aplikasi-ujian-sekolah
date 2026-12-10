@@ -33,13 +33,52 @@ export interface MathSegment {
 const PROTECTED =
   /(https?:\/\/[^\s]+|\d{1,2}\/\d{1,2}\/\d{2,4}|\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d+\.\d+\.\d+)/g;
 
+
+/**
+ * Perbaiki teks yang SUDAH rusak oleh JSON.parse.
+ *
+ * Akar masalah (screenshot Este 2026-12-10 11:40): di JSON, "\f" adalah
+ * escape form-feed (U+000C) dan "\t" adalah escape tab (U+0009). Saat
+ * Gemini menulis "\frac{3}{4}" dengan satu backslash di jawaban JSON-nya,
+ * JSON.parse mengubah "\f" menjadi form-feed — huruf "f" hilang dan yang
+ * tersisa "\x0Crac{3}{4}" yang tampil sebagai ▲rac{3}{4}. Sama untuk
+ * "\times" -> tab + "imes", "\beta" -> backspace + "eta", dst.
+ * Fungsi ini memperbaiki urutan rusak itu kembali menjadi LaTeX kanonis.
+ * Dipanggil di awal canonicalizeLatex, jadi MathText juga menyembuhkan
+ * draf lama yang sudah tersimpan rusak di DB saat ditampilkan.
+ */
+export function repairJsonCorruption(input: string): string {
+  if (!input) return input;
+  let out = input;
+  const fixes: [RegExp, string][] = [
+    [/\u000Crac/g, "\\frac"], // \f + rac -> \frac (form-feed)
+    [/\u000Corall/g, "\\forall"],
+    [/\u0009imes/g, "\\times"], // \t + imes -> \times (tab)
+    [/\u0009heta/g, "\\theta"],
+    [/\u0009ext/g, "\\text"],
+    [/\u0009frac/g, "\\tfrac"],
+    [/\u0009op(?![a-z])/g, "\\top"],
+    [/\u0009an(?=[\s{]|$)/g, "\\tan"],
+    [/\u0008eta/g, "\\beta"], // \b + eta -> \beta (backspace)
+    [/\u0008ar(?=[\s{]|$)/g, "\\bar"],
+    [/\u000Aeq(?![a-z])/g, "\\neq"], // \n + eq -> \neq (newline)
+    [/\u000Aabla/g, "\\nabla"],
+    [/\u000Dight/g, "\\right"], // \r + ight -> \right (carriage return)
+    [/\u000Dho/g, "\\rho"],
+  ];
+  for (const [re, rep] of fixes) out = out.replace(re, rep);
+  // Sisa form-feed yang tidak dikenali: buang (bukan teks soal).
+  out = out.replace(/\u000C/g, "");
+  return out;
+}
+
 /**
  * Kanonisasi SEMUA varian penulisan pecahan LaTeX menjadi \frac{a}{b}.
  * Dipakai oleh normalisasi DAN oleh parser, supaya teks mentah yang
  * lolos lewat jalur mana pun tetap dirender sebagai pecahan bertingkat.
  */
 export function canonicalizeLatex(input: string): string {
-  let out = input;
+  let out = repairJsonCorruption(input);
   // {3}\over{5} -> \frac{3}{5}
   out = out.replace(
     /\{([^{}]+)\}\s*\\over\s*\{([^{}]+)\}/g,
@@ -106,6 +145,8 @@ function normalizeSegment(s: string): string {
   out = out.replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/!=/g, "≠");
   // Akar: "sqrt(9)" -> "√(9)".
   out = out.replace(/sqrt\s*\(/gi, "√(");
+  // Perintah LaTeX lain -> simbol Unicode-nya (bukan teks mentah).
+  out = out.replace(/\\times/g, "×").replace(/\\div/g, "÷").replace(/\\pm/g, "±").replace(/\\leq/g, "≤").replace(/\\geq/g, "≥").replace(/\\neq/g, "≠").replace(/\\pi/g, "π").replace(/\\cdot/g, "·");
   return out;
 }
 
@@ -143,7 +184,7 @@ export function renderedHasRawLatex(input: string): boolean {
   const segs = parseMathSegments(input);
   return segs.some(
     (s) =>
-      s.kind === "text" && /(\\(d|t)?frac|\\over|\$)/.test(s.text)
+      s.kind === "text" && /(\\(d|t)?frac|\\over|\$|\u000C|rac\{)/.test(s.text)
   );
 }
 
