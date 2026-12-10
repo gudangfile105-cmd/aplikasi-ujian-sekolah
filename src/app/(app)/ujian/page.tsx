@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { displayRombel } from "@/lib/student-identity";
+import { MathText } from "@/lib/math-text-view";
 
 interface ExamQuestion {
   id: number;
@@ -371,7 +372,9 @@ export default function UjianPage() {
               Soal {current + 1} dari {exam.questions.length}{" "}
               <span className="badge badge-blue">Bobot {Number(q.weight)}</span>
             </h3>
-            <p style={{ fontSize: 16 }}>{q.question_text}</p>
+            <p style={{ fontSize: 16 }}>
+              <MathText text={q.question_text} />
+            </p>
             {q.image_url && (
               <img
                 src={q.image_url}
@@ -399,7 +402,8 @@ export default function UjianPage() {
                         onChange={() => toggleMulti(q.id, idx)}
                       />
                       <span>
-                        <strong>{String.fromCharCode(65 + idx)}.</strong> {opt}
+                        <strong>{String.fromCharCode(65 + idx)}.</strong>{" "}
+                        <MathText text={opt} />
                       </span>
                     </label>
                   );
@@ -444,7 +448,8 @@ export default function UjianPage() {
                       onChange={() => choose(q.id, idx)}
                     />
                     <span>
-                      <strong>{String.fromCharCode(65 + idx)}.</strong> {opt}
+                      <strong>{String.fromCharCode(65 + idx)}.</strong>{" "}
+                      <MathText text={opt} />
                     </span>
                   </label>
                 ))}

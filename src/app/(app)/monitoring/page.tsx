@@ -31,6 +31,7 @@ interface Violation {
 export default function MonitoringPage() {
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
@@ -51,6 +52,9 @@ export default function MonitoringPage() {
 
   useEffect(() => {
     load();
+    api<{ user: { role: string } }>("/api/me")
+      .then((d) => setIsAdmin(d.user.role === "admin"))
+      .catch(() => setIsAdmin(false));
     timer.current = setInterval(load, 10000);
     return () => {
       if (timer.current) clearInterval(timer.current);
@@ -96,6 +100,22 @@ export default function MonitoringPage() {
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Gagal menyelesaikan ujian.");
+    }
+  }
+
+  async function resetAttempt(a: Attempt) {
+    if (
+      !confirm(
+        `Reset ujian "${a.student_name}" (${a.rombel}) — ${a.schedule_title} / ${a.package_title}, nilai ${Math.round(a.score ?? 0)}?\n\nAttempt yang sudah selesai beserta jawaban dan nilainya akan DIHAPUS, dan siswa bisa mengerjakan paket ini lagi dari awal. Tindakan ini tidak bisa dibatalkan.`
+      )
+    )
+      return;
+    try {
+      await api(`/api/attempts/${a.id}/reset`, { method: "POST" });
+      setMsg(`Ujian ${a.student_name} direset. Siswa bisa mengerjakan lagi dari awal.`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal mereset ujian.");
     }
   }
 
@@ -180,6 +200,14 @@ export default function MonitoringPage() {
                           onClick={() => forceFinish(a.id, a.student_name)}
                         >
                           Selesaikan Paksa
+                        </button>
+                      )}
+                      {a.status === "finished" && isAdmin && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => resetAttempt(a)}
+                        >
+                          Reset Ujian
                         </button>
                       )}
                     </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, formatDateTime, formatScore } from "@/lib/client";
+import { MathText } from "@/lib/math-text-view";
 
 interface ResultRow {
   id: number;
@@ -54,6 +55,7 @@ export default function PenilaianPage() {
   const [results, setResults] = useState<ResultRow[]>([]);
   const [packages, setPackages] = useState<{ id: number; title: string }[]>([]);
   const [pkgId, setPkgId] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [analysis, setAnalysis] = useState<{
     totalAttempts: number;
     items: AnalysisItem[];
@@ -79,7 +81,26 @@ export default function PenilaianPage() {
 
   useEffect(() => {
     load();
+    api<{ user: { role: string } }>("/api/me")
+      .then((d) => setIsAdmin(d.user.role === "admin"))
+      .catch(() => setIsAdmin(false));
   }, []);
+
+  async function resetResult(r: ResultRow) {
+    if (
+      !confirm(
+        `Reset ujian "${r.student_name}" (${r.rombel}) — ${r.schedule_title} / ${r.package_title}, nilai ${Math.round(r.score ?? 0)}?\n\nAttempt yang sudah selesai beserta jawaban dan nilainya akan DIHAPUS, dan siswa bisa mengerjakan paket ini lagi dari awal. Tindakan ini tidak bisa dibatalkan.`
+      )
+    )
+      return;
+    try {
+      await api(`/api/attempts/${r.id}/reset`, { method: "POST" });
+      setMsg(`Ujian ${r.student_name} direset. Siswa bisa mengerjakan lagi dari awal.`);
+      await load(pkgId);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal mereset ujian.");
+    }
+  }
 
   function pickPackage(id: string) {
     setPkgId(id);
@@ -115,6 +136,7 @@ export default function PenilaianPage() {
                 <th>Ujian</th>
                 <th>Nilai</th>
                 <th>Selesai</th>
+                {isAdmin && <th>Tindakan</th>}
               </tr>
             </thead>
             <tbody>
@@ -128,6 +150,16 @@ export default function PenilaianPage() {
                     <strong>{formatScore(r.score)}</strong>
                   </td>
                   <td>{formatDateTime(r.finished_at)}</td>
+                  {isAdmin && (
+                    <td>
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => resetResult(r)}
+                      >
+                        Reset Ujian
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -175,9 +207,11 @@ export default function PenilaianPage() {
                   {analysis.items.map((it, i) => (
                     <tr key={it.id}>
                       <td className="wrap">
-                        {i + 1}. {it.question_text}
+                        {i + 1}. <MathText text={it.question_text} />
                       </td>
-                      <td>{keyText(it)}</td>
+                      <td>
+                        <MathText text={keyText(it)} />
+                      </td>
                       <td>{it.answered}</td>
                       <td>{it.correct}</td>
                       <td>

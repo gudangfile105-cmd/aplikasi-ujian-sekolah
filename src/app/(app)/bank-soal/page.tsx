@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
+import { MathText } from "@/lib/math-text-view";
 import {
   DIFFICULTIES,
   QUESTION_TYPES,
@@ -647,7 +648,7 @@ export default function BankSoalPage() {
                 }}
               >
                 <strong>
-                  {i + 1}. {q.question_text}
+                  {i + 1}. <MathText text={q.question_text} />
                 </strong>{" "}
                 <span className="badge badge-blue">{typeLabel(q.type)}</span>{" "}
                 <span className="badge badge-blue">Bobot {Number(q.weight)}</span>
@@ -680,7 +681,7 @@ export default function BankSoalPage() {
                             color: isKey ? "var(--success)" : undefined,
                           }}
                         >
-                          {o}
+                          <MathText text={o} />
                           {isKey ? " ✓ (kunci)" : ""}
                         </li>
                       );
@@ -1085,6 +1086,9 @@ function DraftEditor({
         value={draft.question_text}
         onChange={(e) => onChange({ ...draft, question_text: e.target.value })}
       />
+      <p className="hint mt" style={{ fontSize: 14 }}>
+        Pratinjau: <MathText text={draft.question_text} />
+      </p>
       {(draft.type === "pilihan_ganda" || draft.type === "pilihan_ganda_kompleks") && (
         <div className="mt">
           {draft.options.map((opt, oi) => {

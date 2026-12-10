@@ -49,6 +49,24 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   dengan angka pastinya ("hanya X dari Y soal"). Sebelumnya model
   kadang mengembalikan array valid tapi kurang dari yang diminta
   tanpa error, dan hasilnya diterima begitu saja — minta 40 pulang 20.
+- **Simbol matematika yang benar (pecahan pakai garis per asli)**:
+  prompt AI mewajibkan pecahan ditulis `\frac{a}{b}` (mis.
+  `\frac{1}{2}`, `\frac{3}{4}`) — bukan "1/2" garis miring — dan
+  perkalian ×, pembagian ÷, pengurangan −, serta ≤ ≥ √ ² ³ ° yang
+  benar. Soal tampil dengan pecahan bertingkat (pembilang di atas
+  garis mendatar, penyebut di bawah) di editor draf, Bank Soal, pemain
+  ujian, dan analisis butir soal. Bila AI tetap menulis "1/2", sistem
+  otomatis mengubahnya saat soal divalidasi/disimpan; tanggal
+  (7/12/2026) dan URL tidak diubah. Jawaban isian "1/2" dari siswa
+  tetap dinilai benar.
+- **Tombol Reset Ujian (admin saja)**: di Live Monitoring dan
+  Penilaian, pada attempt yang sudah selesai, admin bisa menekan
+  "Reset Ujian" — konfirmasi menyebut nama siswa, rombel, jadwal,
+  paket, dan nilainya — lalu attempt selesai itu beserta jawaban dan
+  nilainya dihapus, sehingga siswa bisa mengerjakan paket itu lagi
+  dari awal. Guru tidak bisa mereset (ditolak 403, hanya bisa meminta
+  admin). Attempt yang sedang berjalan tidak bisa direset. Tidak ada
+  migrasi database untuk fitur ini.
 - **Unduh Leger CSV rapi di Excel Indonesia**: file memakai pemisah
   ";" (bukan ",") + BOM UTF-8, supaya dibuka langsung terbelah jadi
   7 kolom di Excel/LibreOffice Indonesia; tanggal selesai tanpa koma
@@ -260,6 +278,10 @@ src/app/                 Halaman (login, dashboard, sekolah, siswa,
 src/lib/db.ts            Pool Postgres (DATABASE_URL)
 src/lib/ai-generate.ts   Panggilan Google Gemini (server-side) + parsing draf
 src/lib/question-types.ts  Jenis soal, validasi draf, dan penilaian per jenis
+src/lib/math-text.ts     Normalisasi simbol matematika (pecahan \frac, × ÷ −)
+src/lib/math-text-view.tsx  Komponen MathText: pecahan bertingkat di layar
+src/lib/attempt-reset.ts Logika reset ujian (admin saja, satu attempt selesai)
+src/app/api/attempts/[id]/reset/route.ts  Endpoint POST reset ujian (admin saja)
 src/lib/auth.ts          Sesi login (cookie httpOnly) + bcrypt
 src/lib/scope.ts         Aturan cakupan kelas & kepemilikan paket soal
 src/lib/score.ts         Penilaian otomatis dari bobot soal

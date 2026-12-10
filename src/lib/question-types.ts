@@ -2,6 +2,7 @@
  * Jenis soal + validasi draf soal (dipakai server dan dibagikan ke pemutar ujian).
  * Modul ini murni (tanpa dependensi) supaya bisa diuji tanpa database.
  */
+import { normalizeMathText } from "./math-text";
 
 export type QuestionType =
   | "pilihan_ganda"
@@ -109,7 +110,13 @@ export function validateDraft(input: unknown): ValidateResult {
     return { ok: false, error: "Jenis soal tidak dikenal." };
   }
   const type = d.type as QuestionType;
-  const text = asNonEmptyString(d.question_text);
+  // Normalisasi simbol matematika dulu (pecahan "1/2" -> \frac{1}{2},
+  // "12 x 3" -> "12 × 3", dst.) — tanggal dan URL dilindungi.
+  const text = asNonEmptyString(
+    typeof d.question_text === "string"
+      ? normalizeMathText(d.question_text)
+      : ""
+  );
   if (!text) return { ok: false, error: "Teks soal wajib diisi." };
   if (text.length > 2000) {
     return { ok: false, error: "Teks soal terlalu panjang (maks. 2000 karakter)." };
@@ -121,7 +128,7 @@ export function validateDraft(input: unknown): ValidateResult {
       : 1;
 
   if (type === "pilihan_ganda") {
-    const options = asStringArray(d.options);
+    const options = asStringArray(d.options)?.map(normalizeMathText);
     if (!options || options.length !== 4) {
       return {
         ok: false,
@@ -142,7 +149,7 @@ export function validateDraft(input: unknown): ValidateResult {
   }
 
   if (type === "pilihan_ganda_kompleks") {
-    const options = asStringArray(d.options);
+    const options = asStringArray(d.options)?.map(normalizeMathText);
     if (!options || options.length < 4) {
       return {
         ok: false,
@@ -197,7 +204,11 @@ export function validateDraft(input: unknown): ValidateResult {
   }
 
   if (type === "isian") {
-    const expected = asNonEmptyString(d.expected_answer);
+    const expected = asNonEmptyString(
+      typeof d.expected_answer === "string"
+        ? normalizeMathText(d.expected_answer)
+        : ""
+    );
     if (!expected) {
       return {
         ok: false,
@@ -206,7 +217,7 @@ export function validateDraft(input: unknown): ValidateResult {
     }
     const alternatives = Array.isArray(d.alternatives)
       ? d.alternatives
-          .map((a) => asNonEmptyString(a))
+          .map((a) => asNonEmptyString(typeof a === "string" ? normalizeMathText(a) : ""))
           .filter((a): a is string => a !== null)
       : [];
     // Normalisasi: pastikan ada penanda titik-titik untuk jawaban.
@@ -226,14 +237,17 @@ export function validateDraft(input: unknown): ValidateResult {
   }
 
   // uraian
-  const model = asNonEmptyString(d.model_answer);
+  const model = asNonEmptyString(
+    typeof d.model_answer === "string" ? normalizeMathText(d.model_answer) : ""
+  );
   if (!model) {
     return {
       ok: false,
       error: "Soal uraian wajib memiliki jawaban model.",
     };
   }
-  const guide = asNonEmptyString(d.scoring_guide) ?? undefined;
+  const guideRaw = asNonEmptyString(d.scoring_guide);
+  const guide = guideRaw ? normalizeMathText(guideRaw) : undefined;
   return {
     ok: true,
     draft: {
@@ -416,14 +430,16 @@ export function scoreAnswer(
     }
     case "isian": {
       if (typeof answer !== "string") return 0;
-      const norm = normalizeTextAnswer(answer);
+      // Siswa boleh mengetik "1/2" — normalisasi dulu ke \frac{1}{2}
+      // supaya cocok dengan kunci yang sudah dinormalisasi.
+      const norm = normalizeTextAnswer(normalizeMathText(answer));
       if (!norm) return 0;
       const candidates = [
         String(ans.expected ?? ""),
         ...((Array.isArray(ans.alternatives)
           ? ans.alternatives
           : []) as unknown[]).map((a) => String(a)),
-      ].map(normalizeTextAnswer);
+      ].map((c) => normalizeTextAnswer(normalizeMathText(c)));
       return candidates.includes(norm) ? 1 : 0;
     }
     case "uraian":

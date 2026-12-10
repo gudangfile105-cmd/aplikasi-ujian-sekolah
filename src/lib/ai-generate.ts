@@ -133,6 +133,13 @@ export function buildAiPrompt(input: GenerateInput): string {
     "",
     "Jika materi mengandung aksara Jawa (atau aksara daerah / huruf non-Latin lainnya), tulis aksara itu apa adanya di teks soal, pilihan jawaban, dan kunci jawaban — jangan dialihaksarakan ke huruf Latin. Contoh: aksara ꦲꦤꦕꦫꦏ tetap ditulis ꦲꦤꦕꦫꦏ.",
     "",
+    "SIMBOL MATEMATIKA — WAJIB, tanpa kecuali (ini yang paling sering salah):",
+    "- Pecahan SELALU ditulis dengan garis per ASLI memakai LaTeX \\frac{a}{b}: \\frac{1}{2}, \\frac{3}{4}, \\frac{5}{8}. JANGAN PERNAH menulis pecahan dengan garis miring seperti \"1/2\" atau \"3/4\" — garis miring BUKAN garis per.",
+    "- Perkalian memakai × (mis. 12 × 3), BUKAN huruf x dan BUKAN tanda *.",
+    "- Pembagian memakai ÷ (mis. 24 ÷ 4), BUKAN garis miring / dan BUKAN titik dua :.",
+    "- Pengurangan memakai tanda minus − (mis. 5 − 2), BUKAN tanda hubung -.",
+    "- Gunakan simbol yang benar bila perlu: = < > ≤ ≥ % √ ² ³ °. Contoh soal yang benar: \"Hasil dari \\frac{1}{2} + \\frac{1}{4} adalah …\" dengan pilihan \"\\frac{3}{4}\", \"\\frac{2}{6}\", \"\\frac{1}{8}\", \"\\frac{4}{4}\".",
+    "",
     `Buat tepat ${total} soal dengan komposisi berikut: ${parts.join(", ")}.`,
     "",
     DIFFICULTY_GUIDE[input.difficulty],
@@ -149,6 +156,13 @@ export function buildAiPrompt(input: GenerateInput): string {
     "",
     "Kembalikan HANYA sebuah array JSON dengan objek seperti contoh berikut:",
     JSON.stringify([
+      {
+        type: "pilihan_ganda",
+        question_text: "Hasil dari \\frac{1}{2} + \\frac{1}{4} adalah …",
+        options: ["\\frac{3}{4}", "\\frac{2}{6}", "\\frac{1}{8}", "\\frac{4}{4}"],
+        correct_index: 0,
+        weight: 1,
+      },
       {
         type: "pilihan_ganda",
         question_text: "Contoh pertanyaan?",
