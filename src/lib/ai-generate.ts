@@ -201,16 +201,25 @@ export function extractJsonFromText(text: string): unknown {
       try {
         return JSON.parse(candidate);
       } catch {
-        // coba potong di penutup terakhir
+        // Jawaban terpotong di tengah (batas token keluaran): ambil soal-soal
+        // yang sudah lengkap, lalu tutup arraynya. Tanpa ini, satu jawaban
+        // terpotong membuat SELURUH potongan gagal dan soal yang sudah
+        // lengkap ikut hilang.
         const end = Math.max(
           candidate.lastIndexOf("]"),
           candidate.lastIndexOf("}")
         );
         if (end > 0) {
-          try {
-            return JSON.parse(candidate.slice(0, end + 1));
-          } catch {
-            // jatuh ke error di bawah
+          const cut = candidate.slice(0, end + 1);
+          const attempts = candidate.trimStart().startsWith("[")
+            ? [cut + "]", cut]
+            : [cut];
+          for (const a of attempts) {
+            try {
+              return JSON.parse(a);
+            } catch {
+              // coba bentuk berikutnya
+            }
           }
         }
       }
@@ -326,12 +335,21 @@ export function geminiHttpError(status: number, bodyText: string): Error {
 /** Satu panggilan ke Gemini untuk satu jenis soal. */
 async function callGeminiOnce(
   input: GenerateInput,
-  opts: { apiKey: string; model: string; fetchFn: typeof fetch }
+  opts: {
+    apiKey: string;
+    model: string;
+    fetchFn: typeof fetch;
+    /** Batas waktu panggilan ini (percobaan ulang memakai batas lebih pendek). */
+    timeoutMs?: number;
+  }
 ): Promise<GenerateResult> {
   const { fetchFn, model } = opts;
   const url = geminiUrlFor(model);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(),
+    opts.timeoutMs ?? GEMINI_TIMEOUT_MS
+  );
   let res: Response;
   try {
     res = await fetchFn(`${url}?key=${encodeURIComponent(opts.apiKey)}`, {
@@ -341,7 +359,11 @@ async function callGeminiOnce(
         contents: [{ parts: [{ text: buildAiPrompt(input) }] }],
         generationConfig: {
           responseMimeType: "application/json",
-          maxOutputTokens: 4096,
+          // 4096 token ternyata terlalu sempit: model yang menulis soal
+          // panjang (pilihan panjang, uraian) bisa kehabisan token di
+          // tengah array sehingga jawabannya terpotong. 8192 memberi
+          // ruang untuk satu potongan 5 soal beserta penalaran "low".
+          maxOutputTokens: 8192,
           // Gemini 3.x tidak lagi memakai temperature/top_p/top_k (diabaikan
           // atau ditolak, dan temperature rendah bisa membuat jawaban
           // berputar). Satu-satunya pengatur adalah thinkingLevel.
@@ -398,20 +420,21 @@ function singleTypeCounts(type: QuestionType, n: number): GenerateCounts {
 
 /**
  * Ukuran maksimal satu panggilan Gemini per jenis soal.
- * Satu panggilan yang meminta 20 soal sekaligus membuat model berpikir
- * dan menulis lama (3.000–4.000 token keluaran) sampai melewati batas
- * 55 detik — dan karena semua jenis dipanggil serentak, satu jenis yang
- * lambat menggagalkan seluruh batch dengan pesan timeout. Dipecah jadi
- * potongan kecil yang berjalan bersamaan: tiap potongan selesai dalam
- * belasan detik, dan bila satu potongan gagal, potongan lain tetap
- * kembali beserta catatannya.
+ * Satu panggilan yang meminta 10 soal sekaligus membuat model berpikir
+ * dan menulis lama sampai melewati batas token keluaran — dan yang
+ * lebih licik: model kadang mengembalikan array JSON yang VALID tapi
+ * hanya berisi sebagian soal yang diminta (mis. diminta 10, kembali 5),
+ * tanpa error apa pun. Dulu hasil kurang itu diterima begitu saja, jadi
+ * minta 40 bisa pulang 20 tanpa penjelasan. Potongan 5 soal jauh lebih
+ * aman (selesai dalam belasan detik, jarang terpotong), dan kekurangan
+ * kini dikejar lewat percobaan ulang di generateChunk.
  */
 const CHUNK_SIZE: Record<QuestionType, number> = {
-  pilihan_ganda: 10,
-  pilihan_ganda_kompleks: 10,
-  benar_salah: 10,
-  isian: 10,
-  uraian: 5, // jawaban uraian lebih panjang, potongannya lebih kecil
+  pilihan_ganda: 5,
+  pilihan_ganda_kompleks: 5,
+  benar_salah: 5,
+  isian: 5,
+  uraian: 5,
 };
 
 function splitCount(n: number, size: number): number[] {
@@ -426,12 +449,73 @@ function splitCount(n: number, size: number): number[] {
 }
 
 /**
+ * Satu potongan generate, dengan satu kali percobaan ulang.
+ *
+ * Dua kekurangan yang dulu membuat "minta 40, pulang 20":
+ * 1. Model mengembalikan array valid tapi kurang dari yang diminta
+ *    (diminta 5, kembali 3) — tanpa error, jadi diterima begitu saja.
+ *    Kini kekurangannya dikejar sekali lagi, meminta sejumlah soal
+ *    yang masih kurang, lalu hasilnya digabung (duplikat teks soal
+ *    yang sama dibuang).
+ * 2. Panggilan gagal (timeout / jawaban rusak) langsung menggugurkan
+ *    potongan itu. Kini dicoba sekali lagi dengan batas waktu lebih
+ *    pendek (20 detik) supaya masih muat di batas 60 detik route.
+ * Bila percobaan ulang pun gagal, yang sudah ada tetap dikembalikan
+ * dan kekurangannya dilaporkan lewat peringatan di generateDraftQuestions.
+ */
+async function generateChunk(
+  input: GenerateInput,
+  opts: { apiKey: string; model: string; fetchFn: typeof fetch },
+  type: QuestionType,
+  requested: number
+): Promise<GenerateResult> {
+  const counts = singleTypeCounts(type, requested);
+  let first: GenerateResult;
+  try {
+    first = await callGeminiOnce({ ...input, counts }, opts);
+  } catch {
+    first = await callGeminiOnce(
+      { ...input, counts },
+      { ...opts, timeoutMs: 20_000 }
+    );
+  }
+  const drafts = [...first.drafts];
+  let rejected = first.rejected;
+  const rejectedErrors = [...first.rejectedErrors];
+  if (drafts.length >= requested) {
+    return { drafts, rejected, rejectedErrors, warnings: [] };
+  }
+  try {
+    const retry = await callGeminiOnce(
+      { ...input, counts: singleTypeCounts(type, requested - drafts.length) },
+      { ...opts, timeoutMs: 20_000 }
+    );
+    rejected += retry.rejected;
+    rejectedErrors.push(...retry.rejectedErrors);
+    const seen = new Set(
+      drafts.map((d) => d.question_text.trim().toLowerCase())
+    );
+    for (const d of retry.drafts) {
+      const key = d.question_text.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        drafts.push(d);
+      }
+    }
+  } catch {
+    // Percobaan ulang gagal — kembalikan yang sudah ada.
+  }
+  return { drafts, rejected, rejectedErrors, warnings: [] };
+}
+
+/**
  * Panggil Gemini dan kembalikan draf soal tervalidasi.
- * Tiap jenis soal dipecah jadi potongan kecil (maks. 10 soal, uraian 5)
- * yang dipanggil serentak: satu panggilan besar untuk 40 soal membuat
- * model berpikir lama sampai melewati batas 60 detik serverless, dan
- * satu jenis yang lambat menggagalkan seluruh batch. Potongan kecil
- * selesai dalam belasan detik. Bila satu potongan gagal, potongan lain
+ * Tiap jenis soal dipecah jadi potongan kecil (maks. 5 soal) yang
+ * dipanggil serentak: satu panggilan besar untuk 40 soal membuat model
+ * berpikir lama sampai melewati batas 60 detik serverless, dan satu
+ * jenis yang lambat menggagalkan seluruh batch. Potongan kecil selesai
+ * dalam belasan detik, dan kekurangannya dikejar lewat percobaan ulang
+ * (lihat generateChunk). Bila satu potongan gagal total, potongan lain
  * yang berhasil tetap dikembalikan beserta catatannya.
  * fetchFn dapat diganti (untuk pengujian) — default fetch global.
  */
@@ -448,9 +532,11 @@ export async function generateDraftQuestions(
     for (const chunk of splitCount(n, CHUNK_SIZE[type])) {
       jobs.push({
         type,
-        promise: callGeminiOnce(
+        promise: generateChunk(
           { ...input, counts: singleTypeCounts(type, chunk) },
-          { apiKey: opts.apiKey, model, fetchFn }
+          { apiKey: opts.apiKey, model, fetchFn },
+          type,
+          chunk
         ),
       });
     }
@@ -490,7 +576,16 @@ export async function generateDraftQuestions(
   });
   const warnings: string[] = [];
   for (const [type, stat] of perType) {
-    if (!stat.firstError) continue;
+    if (!stat.firstError) {
+      // Tidak ada error, tapi hasilnya kurang dari yang diminta — dulu
+      // ini diam-diam saja, sekarang dilaporkan dengan angka pastinya.
+      if (stat.got < stat.requested) {
+        warnings.push(
+          `${typeLabel(type)}: hanya ${stat.got} dari ${stat.requested} soal berhasil dibuat. Coba generate ulang untuk sisanya.`
+        );
+      }
+      continue;
+    }
     if (stat.got === 0) {
       warnings.push(`${typeLabel(type)}: ${stat.firstError.message}`);
     } else {

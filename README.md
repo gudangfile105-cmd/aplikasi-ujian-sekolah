@@ -41,6 +41,14 @@ penyimpanan file lokal dan tidak ada kode khusus Muse.
   baris baru. Baris ganda yang sudah terlanjur ada digabung dengan
   `bersihkan-duplikat-siswa.sql` (nilai ujian dan akun dipindah ke baris
   yang dipertahankan, ejaan kelas diseragamkan tanpa awalan).
+- **Generate AI 40 soal kini benar-benar pulang 40**: potongan
+  diperkecil jadi 5 soal per panggilan, batas token keluaran naik ke
+  8192, potongan yang kembali kurang dari yang diminta dikejar sekali
+  lagi (duplikat dibuang), jawaban JSON yang terpotong dipulihkan
+  soal-soal lengkapnya, dan kalau tetap kurang, tampil peringatan
+  dengan angka pastinya ("hanya X dari Y soal"). Sebelumnya model
+  kadang mengembalikan array valid tapi kurang dari yang diminta
+  tanpa error, dan hasilnya diterima begitu saja — minta 40 pulang 20.
 - **Unduh Leger CSV rapi di Excel Indonesia**: file memakai pemisah
   ";" (bukan ",") + BOM UTF-8, supaya dibuka langsung terbelah jadi
   7 kolom di Excel/LibreOffice Indonesia; tanggal selesai tanpa koma
