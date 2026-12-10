@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { computeScore } from "@/lib/score";
+import { normalizeMathText } from "@/lib/math-text";
 
 export const dynamic = "force-dynamic";
 
@@ -196,13 +197,23 @@ export async function POST(req: Request) {
     [schedule.package_id]
   );
   const endsAt = new Date(startedAt.getTime() + respDuration * 60 * 1000);
+  // Kanonisasi simbol matematika di batas kirim: soal lama yang tersimpan
+  // sebelum perbaikan (mis. "3/4" dari data contoh) ikut terkirim sebagai
+  // \frac kanonis, jadi pemain ujian tidak pernah menerima LaTeX mentah.
+  const questions = qs.rows.map((q) => ({
+    ...q,
+    question_text: normalizeMathText(q.question_text),
+    options: Array.isArray(q.options)
+      ? q.options.map((o: string) => normalizeMathText(o))
+      : q.options,
+  }));
   return NextResponse.json({
     attemptId,
     scheduleTitle: respTitle,
     packageTitle: schedule.package_title,
     durationMinutes: respDuration,
     endsAt: endsAt.toISOString(),
-    questions: qs.rows,
+    questions,
     answers,
     doubt,
   });

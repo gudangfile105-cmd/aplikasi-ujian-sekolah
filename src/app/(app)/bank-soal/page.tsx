@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import { MathText } from "@/lib/math-text-view";
 import {
@@ -269,7 +269,9 @@ export default function BankSoalPage() {
     }
   }
 
-  function keySummary(q: Question): string {
+  // Ringkasan kunci — jawaban isian/uraian dirender lewat MathText supaya
+  // pecahan di kunci tidak tampil mentah ("\frac{3}{5}" harus bertingkat).
+  function keySummary(q: Question): ReactNode {
     const d = rowToDraft(q);
     switch (d.type) {
       case "pilihan_ganda":
@@ -281,13 +283,31 @@ export default function BankSoalPage() {
       case "benar_salah":
         return `Kunci: ${d.correct_value ? "Benar" : "Salah"}`;
       case "isian":
-        return `Kunci: ${d.expected_answer ?? ""}${
-          d.alternatives && d.alternatives.length > 0
-            ? ` (juga diterima: ${d.alternatives.join(", ")})`
-            : ""
-        }`;
+        return (
+          <>
+            Kunci: <MathText text={d.expected_answer ?? ""} />
+            {d.alternatives && d.alternatives.length > 0 && (
+              <>
+                {" "}
+                (juga diterima:{" "}
+                {d.alternatives.map((a, i) => (
+                  <span key={i}>
+                    {i > 0 && ", "}
+                    <MathText text={a} />
+                  </span>
+                ))}
+                )
+              </>
+            )}
+          </>
+        );
       case "uraian":
-        return `Dinilai manual. Jawaban model: ${d.model_answer ?? ""}`;
+        return (
+          <>
+            Dinilai manual. Jawaban model:{" "}
+            <MathText text={d.model_answer ?? ""} />
+          </>
+        );
     }
   }
 
@@ -337,6 +357,9 @@ export default function BankSoalPage() {
           onChange={(e) => setQText(e.target.value)}
           required
         />
+        <p className="hint" style={{ fontSize: 13 }}>
+          Pratinjau: <MathText text={qText} />
+        </p>
       </div>
 
       {(qType === "pilihan_ganda" || qType === "pilihan_ganda_kompleks") && (
@@ -387,6 +410,9 @@ export default function BankSoalPage() {
                   required={qType === "pilihan_ganda"}
                 />
               </div>
+              <p className="hint" style={{ fontSize: 13 }}>
+                Pratinjau: <MathText text={o} />
+              </p>
             </div>
           ))}
           {qType === "pilihan_ganda_kompleks" && (
@@ -431,6 +457,9 @@ export default function BankSoalPage() {
               placeholder="cth. fotosintesis"
               required
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={qExpected} />
+            </p>
           </div>
           <div className="form-row">
             <label>Jawaban Lain yang Juga Diterima (opsional, satu per baris)</label>
@@ -458,6 +487,9 @@ export default function BankSoalPage() {
               onChange={(e) => setQModel(e.target.value)}
               required
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={qModel} />
+            </p>
           </div>
           <div className="form-row">
             <label>Panduan Penskoran (opsional)</label>
@@ -467,6 +499,9 @@ export default function BankSoalPage() {
               value={qGuide}
               onChange={(e) => setQGuide(e.target.value)}
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={qGuide} />
+            </p>
             <p className="hint">
               Uraian dinilai manual oleh guru dan tidak masuk nilai otomatis.
             </p>
@@ -1097,40 +1132,44 @@ function DraftEditor({
                 ? (draft.correct_indexes ?? []).includes(oi)
                 : draft.correct_index === oi;
             return (
-              <div
-                key={oi}
-                style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}
-              >
-                <button
-                  type="button"
-                  className={`btn btn-sm ${isKey ? "btn-primary" : ""}`}
-                  title="Tandai sebagai kunci jawaban"
-                  onClick={() => {
-                    if (draft.type === "pilihan_ganda_kompleks") {
-                      const cur = draft.correct_indexes ?? [];
-                      onChange({
-                        ...draft,
-                        correct_indexes: isKey
-                          ? cur.filter((x) => x !== oi)
-                          : [...cur, oi].sort((a, b) => a - b),
-                      });
-                    } else {
-                      onChange({ ...draft, correct_index: oi });
-                    }
-                  }}
+              <div key={oi} style={{ marginBottom: 6 }}>
+                <div
+                  style={{ display: "flex", gap: 8, alignItems: "center" }}
                 >
-                  {letters[oi]}
-                  {isKey ? " ✓" : ""}
-                </button>
-                <input
-                  className="input"
-                  value={opt}
-                  onChange={(e) => {
-                    const next = [...draft.options];
-                    next[oi] = e.target.value;
-                    onChange({ ...draft, options: next });
-                  }}
-                />
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${isKey ? "btn-primary" : ""}`}
+                    title="Tandai sebagai kunci jawaban"
+                    onClick={() => {
+                      if (draft.type === "pilihan_ganda_kompleks") {
+                        const cur = draft.correct_indexes ?? [];
+                        onChange({
+                          ...draft,
+                          correct_indexes: isKey
+                            ? cur.filter((x) => x !== oi)
+                            : [...cur, oi].sort((a, b) => a - b),
+                        });
+                      } else {
+                        onChange({ ...draft, correct_index: oi });
+                      }
+                    }}
+                  >
+                    {letters[oi]}
+                    {isKey ? " ✓" : ""}
+                  </button>
+                  <input
+                    className="input"
+                    value={opt}
+                    onChange={(e) => {
+                      const next = [...draft.options];
+                      next[oi] = e.target.value;
+                      onChange({ ...draft, options: next });
+                    }}
+                  />
+                </div>
+                <p className="hint" style={{ fontSize: 13, margin: "2px 0 0 44px" }}>
+                  Pratinjau: <MathText text={opt} />
+                </p>
               </div>
             );
           })}
@@ -1164,6 +1203,9 @@ function DraftEditor({
               value={draft.expected_answer ?? ""}
               onChange={(e) => onChange({ ...draft, expected_answer: e.target.value })}
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={draft.expected_answer ?? ""} />
+            </p>
           </div>
           <div className="form-row">
             <label>Jawaban Lain yang Diterima (satu per baris)</label>
@@ -1181,6 +1223,17 @@ function DraftEditor({
                 })
               }
             />
+            {(draft.alternatives ?? []).length > 0 && (
+              <p className="hint" style={{ fontSize: 13 }}>
+                Pratinjau:{" "}
+                {(draft.alternatives ?? []).map((a, i) => (
+                  <span key={i}>
+                    {i > 0 && ", "}
+                    <MathText text={a} />
+                  </span>
+                ))}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1194,6 +1247,9 @@ function DraftEditor({
               value={draft.model_answer ?? ""}
               onChange={(e) => onChange({ ...draft, model_answer: e.target.value })}
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={draft.model_answer ?? ""} />
+            </p>
           </div>
           <div className="form-row">
             <label>Panduan Penskoran</label>
@@ -1203,6 +1259,9 @@ function DraftEditor({
               value={draft.scoring_guide ?? ""}
               onChange={(e) => onChange({ ...draft, scoring_guide: e.target.value })}
             />
+            <p className="hint" style={{ fontSize: 13 }}>
+              Pratinjau: <MathText text={draft.scoring_guide ?? ""} />
+            </p>
           </div>
         </div>
       )}

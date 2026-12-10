@@ -126,8 +126,8 @@ async function main() {
       weight: 1,
     },
     {
-      text: "Bentuk sederhana dari 3/4 + 1/2 adalah …",
-      options: ["1", "1 1/4", "1 1/2", "2"],
+      text: "Bentuk sederhana dari \\frac{3}{4} + \\frac{1}{2} adalah …",
+      options: ["1", "1\\frac{1}{4}", "1\\frac{1}{2}", "2"],
       correct: 1,
       weight: 1,
     },

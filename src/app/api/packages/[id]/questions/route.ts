@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { canEditPackage, canSeePackage } from "@/lib/scope";
 import { validateDraft, draftToRow } from "@/lib/question-types";
+import { normalizeMathText } from "@/lib/math-text";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +46,16 @@ export async function GET(
      FROM questions WHERE package_id = $1 ORDER BY sort_order, id`,
     [id]
   );
-  return NextResponse.json({ questions: r.rows });
+  // Kanonisasi simbol di batas kirim: soal lama yang tersimpan sebelum
+  // perbaikan ikut terkirim sebagai \frac kanonis (lihat exam/start).
+  const questions = r.rows.map((q) => ({
+    ...q,
+    question_text: normalizeMathText(q.question_text),
+    options: Array.isArray(q.options)
+      ? q.options.map((o: string) => normalizeMathText(o))
+      : q.options,
+  }));
+  return NextResponse.json({ questions });
 }
 
 export async function POST(
